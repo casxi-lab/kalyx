@@ -368,7 +368,7 @@ These rules specify **FP-R09** (`src/binary64/double_double.rs`,
     `tests/binary64.rs`. For two of them, `DoubleDouble::from_binary64` and
     `DoubleDouble::from_parts`, the fault `OutsideDomain` for an operand that is
     not finite and the `None` of `from_parts` are also proved at tier A3, under
-    the hypotheses that the two statements take
+    the hypotheses that `FromBinary64Refines` and `FromPartsRefines` take
     ([their target](#refinement-target-for-double-double-arithmetic)). Tier A3
     refinement of the rest of the public boundary is assigned to release 0.6
     (alongside binary64 matrix entries).
@@ -900,13 +900,14 @@ small edits of its own, such as another operator, another literal or `false` for
 a condition, in the functions that the target lists in `proves`
 ([source mutants](../../formal-verification.md#source-mutants)). An edit counts
 as rejected when an error of its build falls inside a theorem that the
-obligations of the target list in `verification/targets.json`. The tool has not
-run on `binary64-double-double`, so nothing is said of that target here. The
-lists of the other four formal targets of this component, in
-`verification/mutants/`, record two hosted runs: `52093740730` on commit
+obligations of the target list in `verification/targets.json`. The lists of the
+five formal targets of this component, in `verification/mutants/`, record three
+hosted runs: `52093740730` on commit
 `8fc33980e73cf03ef0a396830f1303aab35a40dc` for the first three targets of the
-table, and the earlier `51445578337` on commit
-`740037bdc6e1df81d70ae6f50a7ad234eb01b7fd` for the last:
+table, the earlier `51445578337` on commit
+`740037bdc6e1df81d70ae6f50a7ad234eb01b7fd` for the fourth, and the later
+`53283041354` on commit `3aacba82b23f676b1663d04cbf1e6d4f3a2ba497` for the last,
+in two jobs, one for the edits of conditions and one for the others:
 
 | Target | Generated | Rejected | Listed as survivors | Not translated |
 | --- | --- | --- | --- | --- |
@@ -914,8 +915,9 @@ table, and the earlier `51445578337` on commit
 | `binary64-interval` | 64 | 64 | 0 | 0 |
 | `binary64-eft` | 52 | 52 | 0 | 0 |
 | `binary64-positive-normalization` | 21 | 21 | 0 | 0 |
+| `binary64-double-double` | 14 | 14 | 0 | 0 |
 
-No edit survives, and no place was left out: `not_unique` is 0 in the four
+No edit survives, and no place was left out: `not_unique` is 0 in the five
 lists. The edit that was not translated puts `||` for the last `&&` in `less`.
 The Lean code generated from it does not type check, so no proof was tried on
 it.
@@ -928,30 +930,35 @@ same 21 edits, all in `normalize_positive`.
 
 The lists say nothing about two kinds of functions:
 
-- **Functions in `unclosed`.** The tool does not edit them. Most are in the
-  `proves` of another target of this component, whose list has their edits where
-  the tool finds something to edit: those of `src/binary64.rs`, and `add`,
-  `sub`, `mul`, `div` and `sqrt` of `src/binary64/directed.rs`, which
-  `binary64-interval` cuts. In the `proves` of no target are `Error::new`, which
-  `binary64-interval` translates, and the functions that one of these four
-  targets cuts besides those five: `add`, `sub`, `mul` and `fma` of
-  `src/binary64/primitive.rs`, whose behaviour is an
-  [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), and
-  the six at which `binary64-directed` is cut and `text` of
-  `src/binary64/interval.rs`, of which the statements take
+- **Functions in `unclosed`.** The tool does not edit them. The five targets
+  have 34 of them, counting a function once. Of these, 16 are in the `proves` of
+  another target of this component, whose list has their edits where the tool
+  finds something to edit: the 11 of `src/binary64.rs`, and `add`, `sub`, `mul`,
+  `div` and `sqrt` of `src/binary64/directed.rs`, which `binary64-interval`
+  cuts. The other 18 are in the `proves` of no target: `Error::new`, which
+  `binary64-interval` and `binary64-double-double` translate; `add`, `sub`,
+  `mul` and `fma` of `src/binary64/primitive.rs`, which `binary64-eft` cuts and
+  whose behaviour is an
+  [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage);
+  and the six at which `binary64-directed` is cut, `text` of
+  `src/binary64/interval.rs` and the six at which `binary64-double-double` is
+  cut, of which the statements take
   [hypotheses](#hypotheses-of-the-targets-for-directed-rounding-intervals-and-double-double-arithmetic).
 - **Functions with nothing to edit.** The tool finds nothing in the bodies of
   `next_down`, `Binary64::from_bits`, `Binary64::to_bits`, `two_sum`,
-  `two_product`, `sub` of `src/binary64/directed.rs`, and the methods
-  `endpoints`, `lower`, `upper`, `negate`, `add`, `subtract` and `reciprocal` of
-  `Binary64Interval`. Registered mutants edit eight of these functions. No
-  mutant of either kind edits `Binary64::to_bits`, `sub`, or `lower`, `upper`
-  and `negate` of `Binary64Interval`.
+  `two_product`, `sub` of `src/binary64/directed.rs`, the methods `endpoints`,
+  `lower`, `upper`, `negate`, `add`, `subtract` and `reciprocal` of
+  `Binary64Interval`, `nonfinite_input`, and the methods `high`, `low`, `add`,
+  `subtract` and `multiply` of `DoubleDouble`. Registered mutants edit 11 of
+  these 19 functions. No mutant of either kind edits `Binary64::to_bits`, `sub`,
+  the methods `lower`, `upper` and `negate` of `Binary64Interval`,
+  `nonfinite_input`, or the methods `high` and `low` of `DoubleDouble`.
 
 A rejection does not always mean a wrong result: the proofs follow the text of
 the extracted code, and some statements cover more than a caller can reach.
-Seven of the rejected edits of run `52093740730` change little or nothing that a
-caller can observe. Four of them change no result:
+Seven of the rejected edits of run `52093740730` and one of run `53283041354`
+change little or nothing that a caller can observe. Five of these eight change
+no result:
 
 - `&&` for `||` in the test of `equal` for a NaN. Where only one operand is a
   NaN, the patterns differ and the operands are not two zeros, so the answer is
@@ -968,6 +975,12 @@ caller can observe. Four of them change no result:
   first straddles zero. The case after it takes the smaller of two lower
   products and the larger of two upper ones, and these are the products of the
   lost case.
+- `false` for `is_zero(lo)` in `normalize` of `src/binary64/double_double.rs`,
+  which takes away the step that stores a zero low part as $+0$. The low part is
+  the error of the TwoSum of the operands, which is $+0$ whenever it is a zero,
+  so the step changes no bit. This rests on the hypothesis `DeliversTwoSum`, that
+  the two results of `sum_and_error` decode to that TwoSum, which the target
+  assumes and does not prove.
 
 Two more change a result, but only for operands that no operation on valid
 intervals uses:
@@ -986,7 +999,7 @@ intervals uses:
   two results, the lower one for a quotient of positive infinity and the upper
   one for negative infinity, depends on a sign bit of which nothing is assumed.
 
-The seventh is `false` for `!is_finite(a)` in `sqrt` of
+The eighth is `false` for `!is_finite(a)` in `sqrt` of
 `src/binary64/directed.rs`. It changes only the lower result for positive
 infinity, and only when the fused multiply-add gives a NaN whose sign bit is
 set, of which nothing is assumed. Positive infinity is in the domain of the

@@ -1,0 +1,66 @@
+{
+  "schema": 3,
+  "target": "binary64-double-double",
+  "commit": "3aacba82b23f676b1663d04cbf1e6d4f3a2ba497",
+  "operators": [
+    "ordering",
+    "equality",
+    "arithmetic",
+    "bitwise",
+    "logical",
+    "negation",
+    "literal",
+    "condition",
+    "method"
+  ],
+  "functions": [
+    "src/binary64/double_double.rs#DoubleDouble::add",
+    "src/binary64/double_double.rs#DoubleDouble::from_binary64",
+    "src/binary64/double_double.rs#DoubleDouble::from_parts",
+    "src/binary64/double_double.rs#DoubleDouble::high",
+    "src/binary64/double_double.rs#DoubleDouble::low",
+    "src/binary64/double_double.rs#DoubleDouble::multiply",
+    "src/binary64/double_double.rs#DoubleDouble::negate",
+    "src/binary64/double_double.rs#DoubleDouble::subtract",
+    "src/binary64/double_double.rs#finite",
+    "src/binary64/double_double.rs#nonfinite_input",
+    "src/binary64/double_double.rs#normalize"
+  ],
+  "runs": [
+    {
+      "run": "1798886953-7-0",
+      "run_id": "53283041354",
+      "operators": [
+        "ordering",
+        "equality",
+        "arithmetic",
+        "bitwise",
+        "logical",
+        "negation",
+        "literal",
+        "method"
+      ],
+      "part": null,
+      "generated": 4,
+      "receipt_sha256": "ef88f2199725514a51ba2c5c7d54a0dc395dbe5657b2e26969802764d52ba3a8",
+      "qualification_sha256": "a8559d5fa85538a8da8d3eb61c4121f63c70af59239ee851c7c08ca0b9e1c7f2"
+    },
+    {
+      "run": "1798886956-7-0",
+      "run_id": "53283041354",
+      "operators": [
+        "condition"
+      ],
+      "part": null,
+      "generated": 10,
+      "receipt_sha256": "d1787dfe97d8379ecb184e07a4161e14b2868f9470130e171905b86e891ebc76",
+      "qualification_sha256": "a8559d5fa85538a8da8d3eb61c4121f63c70af59239ee851c7c08ca0b9e1c7f2"
+    }
+  ],
+  "generated": 14,
+  "killed": 14,
+  "unbuildable": 0,
+  "not_unique": 0,
+  "survivors": [],
+  "untranslated": []
+}
