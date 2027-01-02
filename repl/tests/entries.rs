@@ -1,7 +1,9 @@
-//! A line for every request of the shared table and for every operation of the
-//! dispatch table, with the request that it asks for; where the operation needs
-//! more than a text, a session whose last line runs it, with the line of its
-//! outcome, which the library gives as well, byte for byte.
+//! The session beside the two other entries: a line for every request of the
+//! shared table and for every operation of the dispatch table, with the
+//! request that it asks for and the line of its outcome, which the library
+//! gives as well, byte for byte. `tests/cli.rs` of the package `kalyx` holds
+//! the library and the program `kalyx` to the same table, so the three entries
+//! give one line where each is compared with the written one.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,13 +14,16 @@
 mod common;
 #[path = "../../tests/requests/mod.rs"]
 mod requests;
+#[path = "../../tests/requests/sessions.rs"]
+mod sessions;
 
 use std::slice::from_ref;
 
 use common::{Library, calculation, kind, plain, session};
-use kalyx::command::operations;
+use kalyx::command::{operation, operations};
 use kalyx_repl::options::Startup;
 use requests::{REQUESTS, request};
+use sessions::PAIRS;
 
 /// For each row of [`REQUESTS`], in its order, the line that asks for its
 /// request.
@@ -247,6 +252,22 @@ static SESSIONS: [(&[&str], &str); 17] = [
     ),
 ];
 
+/// The line of an operation that needs a session in an entry without one.
+const NEEDS_A_SESSION: &str = "error\t0\t0\t0\tUnsupported\t-\t-\t-\t-\t-\tthe operation needs a session, and this entry runs requests without one\n";
+
+/// Asserts that the session and the library give `expected`, a line for each
+/// line of `lines`.
+fn assert_answers(lines: &[&str], expected: &str) {
+    let mut library = Library::new(Startup::default(), plain);
+    for line in lines {
+        library.take(line);
+    }
+    let ran = session(lines.join("\n"));
+    assert_eq!(ran, library.ran, "{lines:?}");
+    assert_eq!(ran.out.join("\n") + "\n", expected, "{lines:?}");
+    assert_eq!(ran.err.len(), 0, "{lines:?}");
+}
+
 /// A session for each operation of the dispatch table, whose last line runs it.
 fn forms() -> Vec<&'static [&'static str]> {
     let sessions = SESSIONS.iter().map(|(lines, _)| *lines);
@@ -324,4 +345,120 @@ fn every_line_asks_for_the_request_of_its_row() {
         assert_eq!((found.request, limits), request(row), "{line}");
         assert_eq!(found.name, None, "{line}");
     }
+}
+
+/// Why the line of a row is not compared with that of the other entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Apart {
+    /// The operation runs in a session alone.
+    NeedsASession,
+    /// The outcome depends on `max_work`, and a session charges one unit more.
+    CountsTheWork,
+    /// The value has no line.
+    HasNoLine,
+}
+
+/// The reason for `row`, if it has one.
+fn apart(row: &requests::Row) -> Option<Apart> {
+    let (request, limits) = request(row);
+    if operation(&request.operation).unwrap().requires_session() {
+        Some(Apart::NeedsASession)
+    } else if row.3.contains("\tField(max_work)\t") {
+        assert_eq!(limits.max_work, 20);
+        Some(Apart::CountsTheWork)
+    } else if row.3.is_empty() {
+        Some(Apart::HasNoLine)
+    } else {
+        None
+    }
+}
+
+#[test]
+fn the_three_entries_give_one_line_for_a_request_that_reads_no_session() {
+    let mut compared = 0;
+    for (line, row) in LINES.into_iter().zip(&REQUESTS) {
+        if apart(row).is_none() {
+            assert_answers(&[line], row.3);
+            compared += 1;
+        }
+    }
+    assert_eq!(compared, 123);
+    for pair in &PAIRS {
+        let found = calculation(pair.same_line);
+        let limits = found.changes.applied(&Startup::default()).limits;
+        assert_eq!((found.request, limits), request(&pair.same));
+        assert_answers(&[pair.same_line], pair.same.3);
+        compared += 1;
+    }
+    assert_eq!(compared, 147);
+}
+
+#[test]
+fn a_request_that_reads_the_session_has_its_written_line() {
+    assert_eq!(PAIRS.len(), 24);
+    for pair in &PAIRS {
+        let (lines, answers): (Vec<&str>, Vec<&str>) = pair.session.iter().copied().unzip();
+        assert_answers(&lines, &answers.concat());
+        let last = calculation(lines.last().unwrap()).request;
+        assert_eq!(last, request(&pair.alone).0);
+    }
+}
+
+/// The lines of the rows that are not compared for `reason`, with their rows.
+fn apart_for(reason: Apart) -> Vec<(&'static str, &'static requests::Row)> {
+    let rows = LINES.into_iter().zip(&REQUESTS);
+    rows.filter(|(_, row)| apart(row) == Some(reason)).collect()
+}
+
+// Without a session these operations give an error, and the program always has
+// a session, so the lines differ by design. `SESSIONS` holds each of them.
+#[test]
+fn an_operation_that_needs_a_session_is_compared_in_sessions_alone() {
+    let rows = apart_for(Apart::NeedsASession);
+    assert_eq!(rows.len(), 8);
+    for (line, row) in rows {
+        assert_eq!(row.3, NEEDS_A_SESSION, "{line}");
+        let ran = session(line);
+        assert_eq!(ran.out.len(), 1, "{line}");
+        assert_ne!(ran.out[0].clone() + "\n", NEEDS_A_SESSION, "{line}");
+    }
+}
+
+// A session charges one unit for the comparison of the versions before the
+// first charge of the operation, so a request that runs out of work does so one
+// unit earlier, and its line, which holds the work, differs by design.
+#[test]
+fn a_request_whose_outcome_depends_on_the_work_is_compared_in_sessions_alone() {
+    let rows = apart_for(Apart::CountsTheWork);
+    let [(line, row)] = rows[..] else {
+        panic!("{rows:?}");
+    };
+    let mut library = Library::new(Startup::default(), plain);
+    library.take(line);
+    let ran = session(line);
+    assert_eq!(ran, library.ran);
+    assert_ne!(ran.out[0].clone() + "\n", row.3);
+    // One unit more, and the session is where the other entries are.
+    let more = line.replace("max_work=20", "max_work=21");
+    assert_ne!(more, line);
+    let fields = |line: &str| -> Vec<String> { line.split('\t').map(str::to_string).collect() };
+    let (found, expected) = (fields(&session(more).out[0]), fields(row.3.trim_end()));
+    assert_eq!(found[..8], expected[..8]);
+    assert_eq!(found[8..10], ["21", "Required(23)"]);
+    assert_eq!(expected[8..10], ["20", "Required(22)"]);
+}
+
+// There are no bytes to compare: no entry writes a line, and `tests/cli.rs`
+// says so of the program `kalyx`.
+#[test]
+fn a_value_that_has_no_line_has_none_in_the_session() {
+    let rows = apart_for(Apart::HasNoLine);
+    let [(line, _)] = rows[..] else {
+        panic!("{rows:?}");
+    };
+    let mut library = Library::new(Startup::default(), plain);
+    library.take(line);
+    let ran = session(line);
+    assert_eq!(ran, library.ran);
+    assert_eq!((ran.status, ran.out.len(), ran.err.len()), (1, 0, 1));
 }

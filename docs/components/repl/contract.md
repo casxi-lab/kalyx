@@ -352,8 +352,8 @@ contract links that table rather than duplicating it. It reads the table so:
 
 The unit tests of `repl/src/options.rs`, `repl/tests/session.rs`,
 `repl/tests/program.rs`, `repl/tests/interrupt.rs`, `repl/tests/entries.rs`, the tests of
-`xtask/src/guard/repl.rs` and, for `kalyx repl`, those of `src/main.rs` and
-`tests/cli.rs` cover the items below, but for the parts marked planned. The
+`xtask/src/guard/repl.rs` and, for `kalyx repl` and the two other entries, those
+of `src/main.rs` and `tests/cli.rs` cover the items below, but for the parts marked planned. The
 test suites and the repository checks must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
@@ -380,13 +380,23 @@ test suites and the repository checks must cover:
    runs a written line for each, and `an_operation_without_a_form_fails_the_check`
    takes each of them away.
    Planned: top-level `let` vs program-local `let`.
-4. **Three-entry byte parity and sequential replay (planned).** Byte-for-byte `serialize`
-   equivalence across library, one-shot CLI, and REPL for representative
-   requests (including `value`, `answer` with trailing decimal fields, `state`,
-   `error`, `error-at`, and `committed` lines), plus sequential single-session
-   replay of terminal session fixtures without modifying `vectors/` (using a
-   test-only syntax adapter for updated grammar forms and recording explicit
-   deferrals).
+4. **Three-entry byte parity.** Byte-for-byte `serialize` equivalence across
+   library, one-shot CLI, and REPL for representative requests, with `value`,
+   `answer` with and without trailing decimal fields, `state`, `error` and
+   `error-at` lines. `tests/cli.rs` holds the library and both modes of the CLI to
+   the lines written in `tests/requests/`, and `repl/tests/entries.rs` holds the
+   library and the REPL to the same lines. Two things are compared between a
+   `Session` of the library and the REPL alone:
+   - Requests that use the session, with their `committed` lines: those of an
+     operation that needs a session, and those that read its names, assumptions or
+     functions. The one-shot CLI has no session.
+   - Requests whose outcome depends on `max_work`. `Session::execute` charges one
+     unit for the [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
+     which the stateless `execute` does not, so such a request runs out of work
+     one unit earlier in a session. `repl/tests/resources.rs` compares them.
+5. **Sequential replay (planned).** Sequential single-session replay of terminal
+   session fixtures without modifying `vectors/` (using a test-only syntax adapter
+   for updated grammar forms and recording explicit deferrals).
 
 ## Extractability
 
@@ -396,7 +406,7 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-- The [testing obligation](#testing-obligations) 4 and the planned part of 3 are
+- The [testing obligation](#testing-obligations) 5 and the planned part of 3 are
   not met yet; they are planned for release 0.3.
 - CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
   is neither compiled nor tested, nor is the crate `repl/` there.
