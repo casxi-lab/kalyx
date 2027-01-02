@@ -26,8 +26,9 @@ private functions `nearest_add`, `nearest_mul`, `nearest_fma`, `sum_and_error` a
 `product_and_error`, each of which makes one call, and it builds the message of a
 fault in the private function `text`. The extraction cuts these six, so they are
 declarations without a body in the generated code, and nothing is known about them
-there. A statement about a function that calls them takes what the contract
-(`docs/components/binary64/contract.md`) states as hypotheses.
+there. A statement takes as hypotheses what the contract
+(`docs/components/binary64/contract.md`) states of those that the code reaches on the
+operands of which the statement speaks.
 
 - `DeliversAdd P`, `DeliversMul P` and `DeliversFma P` say that the function returns
   for all operands, NaN, infinities and subnormal values included, and that its
