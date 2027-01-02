@@ -1,0 +1,327 @@
+//! A line for every request of the shared table and for every operation of the
+//! dispatch table, with the request that it asks for; where the operation needs
+//! more than a text, a session whose last line runs it, with the line of its
+//! outcome, which the library gives as well, byte for byte.
+
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "the helpers of the tests unwrap their results and panic on a malformed case, as the tests do"
+)]
+
+mod common;
+#[path = "../../tests/requests/mod.rs"]
+mod requests;
+
+use std::slice::from_ref;
+
+use common::{Library, calculation, kind, plain, session};
+use kalyx::command::operations;
+use kalyx_repl::options::Startup;
+use requests::{REQUESTS, request};
+
+/// For each row of [`REQUESTS`], in its order, the line that asks for its
+/// request.
+static LINES: [&str; 133] = [
+    "eval 1 + 2",
+    "--var x expand (x + 1)^3",
+    "--var t diff t^3 - 2*t",
+    "--var t divrem t^2; divisor=t + 1",
+    "--var x gcd x^2 - 1; right=x^2 - 2*x + 1",
+    "--var x gcdex x^2 - 1; right=x - 1",
+    "--var x resultant x^2 - 2; right=x - 1",
+    "--var t discriminant 3*t^2 + t + 1",
+    "--var x compose x^2; inner=x + 1",
+    "--var x squarefree (x + 1)^2",
+    "--var x roots x^2 + 1",
+    "--var x count-roots x^2 - 2; lower=0; upper=2",
+    "--var x refine x^2 - 2; width=1/100",
+    "fexpr sin(x); scope=x: real",
+    "simplify root(x^3 - 3*x + 1, 1)",
+    "--var x factor x^4 - 1",
+    "--var x apart 1/(x^2 - 1)",
+    "f-refine sqrt(x^2); scope=x: positive",
+    "ask x; property=positive; scope=x: positive",
+    "f-ask x; property=positive; scope=x: negative",
+    "poly-ring variables=x, y; monomial_order=lex",
+    "mpoly (x + y)^3; variables=x, y; monomial_order=lex",
+    "mdiv x^2 - y^2; variables=x, y; monomial_order=lex; divisor=x + y",
+    "mgcd x^2 - y^2; variables=x, y; monomial_order=lex; right=x + y",
+    "mfactor x^2 - y^2; variables=x, y; monomial_order=lex",
+    "mp-at (x + y)^3; variables=x, y; monomial_order=lex; value=1/2; value=-2/3",
+    "msubs x + y; variables=x, y; monomial_order=lex; binding=x = y; binding=y = x^2",
+    "--var x mdiff x^2*y + 3*y^3; variables=x, y; monomial_order=lex",
+    "--var x f-diff x^2; order=1",
+    "--var t rat-diff t^2",
+    "--var x f-series log(x); center=1; order=3",
+    "alg 3/7",
+    "--var x alg-root (x - 1)^3 * (x + 2); index=1",
+    "radical -8; degree=3",
+    "alg-compare root(x^2 - 2, 1); right=root(x^2 - 3, 1)",
+    "--var t minpoly root(x^2 - 2, 1)",
+    "--var t alg-at t^2 + 1; point=root(t^2 - 2, 1)",
+    "f-subs sin(x) + log(y); scope=x: real, y: positive; binding=x = z",
+    "subs x - y; binding=x = y; binding=y = x",
+    "--var x at (x^2 - 1)/(x - 1); point=2",
+    "complex 1 + 2*i",
+    "--var x complex-roots x^2 + 1",
+    "--var x complex-root x^2 + 1; index=1",
+    "conjugate croot(-2 + x^3, 1)",
+    "norm2 3 + 4*i",
+    "principal-root -8; degree=3",
+    "--var t complex-minpoly 1 + i",
+    "--var t complex-at t^2 + 1; point=i",
+    "complex-equal i; right=-i",
+    "complex-real 3 + 4*i",
+    "complex-imag 3 + 4*i",
+    "--var x ineq 1/x > 0",
+    "interval reals()",
+    "set union(Icc(-1, 1), Ioo(1, 2))",
+    "set-union Icc(-1, 1); right=Ioo(1, 2)",
+    "set-intersect Icc(-1, 1); right=Ico(1, 2)",
+    "set-difference Icc(-1, 1); right=Icc(0, 0)",
+    "set-complement Icc(0, 0)",
+    "contains Icc(0, root(x^2 - 2, 1)); point=rootn(2, 2)",
+    "--var x rel-and 1/x > 0; right=x <= 2",
+    "--var t rel-or t^2 < 1; right=t >= 1",
+    "--var x rel-not 1/x > 0",
+    "--var x number-field x^2 + 1; embedding=i",
+    "field-element a^3; field=field(t^2 + 1, 1)",
+    "field-value a^2; field=field(t^2 + 1, 1)",
+    "precision 53; rounding=nearest",
+    "ball 16; real_lower=1/2; real_upper=3/2",
+    "round 7/4; bits=2; rounding=nearest",
+    "--limits max_work=50000000 approx sin(x); precision=32; scope=x: positive; binding=x=1/2",
+    "--var x session-set 1/3; name=a; operation=eval",
+    "session-get name=a",
+    "session-clear name=a",
+    "assume x: positive; mode=merge",
+    "assumptions scope=x: real",
+    "series-coeff T; power=3",
+    "col-len [1, 2, 3]",
+    "col-elem [10, 20, 30]; position=1",
+    "col-slice [10, 20, 30, 40]; start=1; end=3",
+    "col-concat [1, 2]; right=[3, 4]",
+    "col-equal [1, 2]; right=[1, 2]",
+    "col-field record(a: 7, b: 8); field=a",
+    "col-lookup map(1: 9, 2: 10); key=1",
+    "col-contains map(1: 9); key=1",
+    "literal tuple(1, \"a\")",
+    "iter-range 0; end=7; step=3",
+    "iter-counter 1; step=2",
+    "iter-repeat 1",
+    "iter-list [1, 2]",
+    "iter-map 1; function=2",
+    "iter-filter 1; function=2",
+    "iter-zip 1; right=2",
+    "iter-product source=[0, 1]; source=[2, 3]",
+    "iter-permutations [1, 2, 3]; count=2",
+    "iter-combinations [1, 2, 3]; count=2",
+    "iter-collect 1",
+    "iter-step 1",
+    "encode-value 1/2",
+    "decode-value \"010006ff170001ff02ff\"",
+    "value-digest \"hi\"",
+    "program { let a = 2; for k in [1, 2] do { let a = a*k }; a + x }",
+    "fn f(x) = a*x",
+    "call f(2)",
+    "rand-stream 42",
+    "rand-fork 42; label=1",
+    "rand-int 42; low=1; high=6",
+    "rand-permute [1, 2, 3]; stream=42",
+    "deps a + b",
+    "precision 40; rounding=zero; abs_tolerance=1/1000; rel_tolerance=1/1000; initial_guard_bits=8; max_guard_bits=64; max_iterations=5000",
+    "round 7/4; rounding=nearest; bits=2",
+    "ball 16; real_lower=3/2; real_upper=3/2; imag_lower=0; imag_upper=0",
+    "--limits max_work=50000000 approx x; precision=bits: 30\\; rounding: nearest\\; abs: 1/1000000\\; rel: 1/1000000\\; guards: 0..16\\; iterations: 100; scope=-; binding=x=[1, 2]",
+    "--limits max_work=50000000 approx exp(1); precision=bits: 40\\; rounding: nearest\\; abs: 1/1000000000000\\; rel: 0\\; guards: 16..16\\; iterations: 1; scope=-",
+    "--limits max_work=50000000 approx exp(a) + rootn(b, 3); precision=32; scope=a: real, b: positive; binding=a=0; binding=b=8",
+    "mdiv x^2 - y^2; variables=x, y; monomial_order=lex; divisor=x + y; divisor=y",
+    "mdiv x^2 + 1; variables=x, y; monomial_order=lex",
+    "ask exp(i); property=\\ \\ nonzero\\t",
+    "--var x gcd x^2 - 1; right=x\\n- 1",
+    "--var x gcd x^2 - 1; right=x\\r- 1",
+    "--var x gcd x^2 - 1; right=x \\\\ 2",
+    "--var x gcd x^2 - 1; right=x + é",
+    "--var x gcd x^2 - 1; right=",
+    "--var x gcd x + 1/0; right=x",
+    "--var x gcd x^2 - 1; right=x + (1",
+    "fexpr sin(x); scope=x:\\tfoo",
+    "subs x + y; binding=x = 1; binding=y = 1/0",
+    "--var x rel-and x <= 1/0; right=x > 0",
+    "--var x rel-and x <= 1; right=x > 1/0",
+    "--var x gcd x; right=x; bogus=1",
+    "--var x gcd x; right=x; right=1",
+    "eval 1; scope=x: real",
+    "--limits max_work=20 --var x gcd x^2 - 1; right=x - 1",
+    "--limits max_output_bytes=8 --var x gcd x^2 - 1; right=x + (1",
+    "--limits max_output_bytes=8 --var x gcd x^2 - 1; right=x - 1",
+];
+
+/// For each operation that needs a session, or an iterator or a random stream,
+/// which no text writes, a session whose last line runs it, and the line of its
+/// outcome.
+static SESSIONS: [(&[&str], &str); 17] = [
+    (
+        &["session-set 1/3; name=a; operation=eval"],
+        "committed\t0\t0\t0\t1\tterm\t1/3\t-\t-\n",
+    ),
+    (
+        &["let a = 1/3", "session-get name=a"],
+        "value\t0\t1\t0\t1/3\n",
+    ),
+    (
+        &["let b = 2", "let a = 1", "session-vars"],
+        "answer\t0\t2\t0\tlist\tlist(\"a\", \"b\")\t-\t-\n",
+    ),
+    (
+        &["let a = 1/3", "session-clear name=a"],
+        "committed\t0\t1\t0\t2\tterm\t1\t-\t-\n",
+    ),
+    (
+        &["assume x: positive; mode=merge"],
+        "committed\t0\t0\t0\t1\tassumption-scope\tx: positive\t-\t-\n",
+    ),
+    (
+        &["assume x: positive", "assumptions"],
+        "answer\t0\t1\t0\tassumption-scope\tx: positive\t-\t-\n",
+    ),
+    (
+        &[
+            "--var x let T = f-series sin(x); scope=x: real; center=0; order=5",
+            "series-coeff T; power=3",
+        ],
+        "answer\t0\t1\t0\tfunction-value\t-1/6\ttrue\tx: real\n",
+    ),
+    (
+        &["let a = 2", "fn f(x) = a*x"],
+        "committed\t0\t1\t0\t2\tuser-function\tfn f(x) = a*x; captures: [a]\t-\t-\n",
+    ),
+    (
+        &["let a = 2", "fn f(x) = a*x", "call f(2)"],
+        "value\t0\t2\t0\t4\n",
+    ),
+    (
+        &[
+            "fn inc(x) = x + 1",
+            "let r = iter-range 0; end=3",
+            "iter-map r; function=inc",
+        ],
+        "answer\t0\t2\t0\titerator\titerator(map, function=inc)\t-\t-\n",
+    ),
+    (
+        &[
+            "fn big(x) := { if x > 1 then { true } else { false } }",
+            "let r = iter-range 0; end=4",
+            "iter-filter r; function=big",
+        ],
+        "answer\t0\t2\t0\titerator\titerator(filter, function=big)\t-\t-\n",
+    ),
+    (
+        &[
+            "let r = iter-range 0; end=3",
+            "let s = iter-list [5, 6, 7]",
+            "iter-zip r; right=s",
+        ],
+        "answer\t0\t2\t0\titerator\titerator(zip, pending=none)\t-\t-\n",
+    ),
+    (
+        &["let r = iter-range 0; end=3", "iter-collect r"],
+        "answer\t0\t1\t0\tlist\tlist(0, 1, 2)\t-\t-\n",
+    ),
+    (
+        &["let r = iter-range 0; end=3", "iter-step r"],
+        "answer\t0\t1\t0\trecord\trecord(next: iterator(range, next=1, end=3, step=1), status: \"yield\", value: 0)\t-\t-\n",
+    ),
+    (
+        &["let r = rand-stream 42", "rand-fork r; label=1"],
+        "answer\t0\t1\t0\trandom-stream\trandom-stream(chacha20, key=0xa398490daa6ad55ca1ba97cbd677cbb32ccbff9f60d420151fe1363af92cc10f, counter=0, path=[1])\t-\t-\n",
+    ),
+    (
+        &["let r = rand-stream 42", "rand-int r; low=1; high=6"],
+        "answer\t0\t1\t0\trecord\trecord(algorithm: \"chacha20\", consumed: 1, stream: random-stream(chacha20, key=0xc6f4e2dd40950b7ab9330441fa9e09451fec26b7227544b20910de3c50c18aaf, counter=1, path=[]), values: list(1))\t-\t-\n",
+    ),
+    (
+        &["let r = rand-stream 42", "rand-permute [1, 2, 3]; stream=r"],
+        "answer\t0\t1\t0\trecord\trecord(algorithm: \"chacha20\", consumed: 1, stream: random-stream(chacha20, key=0xc6f4e2dd40950b7ab9330441fa9e09451fec26b7227544b20910de3c50c18aaf, counter=1, path=[]), value: list(3, 2, 1))\t-\t-\n",
+    ),
+];
+
+/// A session for each operation of the dispatch table, whose last line runs it.
+fn forms() -> Vec<&'static [&'static str]> {
+    let sessions = SESSIONS.iter().map(|(lines, _)| *lines);
+    let ran = |lines: &[&str]| calculation(lines.last().unwrap()).request.operation;
+    let apart: Vec<String> = sessions.clone().map(ran).collect();
+    // The last of the forms is no row of the table.
+    LINES[..requests::forms().len() - 1]
+        .iter()
+        .map(from_ref)
+        .filter(|lines| !apart.contains(&ran(lines)))
+        .chain(sessions)
+        .collect()
+}
+
+/// The operations of the dispatch table that the last line of no session of
+/// `forms` runs.
+fn without_a_form(forms: &[&[&str]]) -> Vec<&'static str> {
+    let written: Vec<String> = forms
+        .iter()
+        .map(|lines| calculation(lines.last().unwrap()).request.operation)
+        .collect();
+    operations()
+        .iter()
+        .map(|operation| operation.name())
+        .filter(|name| written.iter().all(|known| known != name))
+        .collect()
+}
+
+#[test]
+fn every_operation_can_be_written_in_the_session() {
+    let forms = forms();
+    assert!(without_a_form(&forms).is_empty());
+    assert_eq!((forms.len(), operations().len()), (108, 108));
+    for lines in forms {
+        let ran = session(lines.join("\n"));
+        let last = kind(ran.out.last().unwrap());
+        assert!(
+            ["value", "answer", "committed"].contains(&last.as_str()),
+            "{lines:?}: {ran:?}"
+        );
+        assert_eq!((ran.status, ran.err.len()), (0, 0), "{lines:?}: {ran:?}");
+    }
+}
+
+#[test]
+fn an_operation_without_a_form_fails_the_check() {
+    let forms = forms();
+    for index in 0..forms.len() {
+        let mut fewer = forms.clone();
+        let removed = fewer.remove(index);
+        let removed = calculation(removed.last().unwrap()).request.operation;
+        assert_eq!(without_a_form(&fewer), [removed]);
+    }
+}
+
+#[test]
+fn an_operation_that_needs_more_than_a_text_has_its_value_in_a_session() {
+    for (lines, expected) in SESSIONS {
+        let mut library = Library::new(Startup::default(), plain);
+        for line in lines {
+            library.take(line);
+        }
+        let ran = session(lines.join("\n"));
+        assert_eq!(ran, library.ran, "{lines:?}");
+        assert_eq!(ran.out.len(), lines.len(), "{lines:?}: {ran:?}");
+        assert_eq!(format!("{}\n", ran.out.last().unwrap()), expected);
+    }
+}
+
+#[test]
+fn every_line_asks_for_the_request_of_its_row() {
+    for (line, row) in LINES.into_iter().zip(&REQUESTS) {
+        let found = calculation(line);
+        let limits = found.changes.applied(&Startup::default()).limits;
+        assert_eq!((found.request, limits), request(row), "{line}");
+        assert_eq!(found.name, None, "{line}");
+    }
+}

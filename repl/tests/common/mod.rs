@@ -15,10 +15,11 @@ use std::thread::{JoinHandle, sleep, spawn};
 use std::time::{Duration, Instant};
 
 use kalyx::command::serialize;
-use kalyx::context::{CancelFlag, CancelProbe, MonotonicClock};
+use kalyx::context::{CancelFlag, CancelProbe, Clock, MonotonicClock};
 use kalyx::session::Session;
-use kalyx::{Context, Limits, Request};
+use kalyx::{Context, Limits, Outcome, Request};
 use kalyx_repl::Program;
+use kalyx_repl::line::{Calculation, Line, Usage, read};
 use kalyx_repl::options::Startup;
 use kalyx_repl::signal::{Interrupt, SignalCancelProbe};
 
@@ -207,6 +208,112 @@ pub fn set(name: &str, request: Request) -> Request {
         .with_operand("operation", &request.operation);
     set.operands.extend(request.operands);
     set
+}
+
+/// A context with the limits and the time of `startup`, which starts now.
+pub fn context(startup: Startup, clock: Box<dyn Clock>, probe: Box<dyn CancelProbe>) -> Context {
+    let context = Context::with_observers(startup.limits, clock, probe);
+    match startup.deadline {
+        Some(nanos) => context.with_timeout(nanos),
+        None => context,
+    }
+}
+
+/// A context with the limits and the time of `startup` that nothing cancels.
+pub fn plain(startup: Startup) -> Context {
+    context(
+        startup,
+        Box::new(MonotonicClock::new()),
+        Box::new(CancelFlag::new()),
+    )
+}
+
+/// The calculation of `line`, which asks for one.
+pub fn calculation(line: &str) -> Calculation {
+    match read(line.as_bytes()) {
+        Ok(Line::Run(calculation)) => *calculation,
+        other => panic!("{line}: {other:?}"),
+    }
+}
+
+/// The request of `calculation`, which sets the name of its `let`, if it has
+/// one.
+pub fn request(calculation: Calculation) -> Request {
+    match &calculation.name {
+        Some(name) => set(name, calculation.request),
+        None => calculation.request,
+    }
+}
+
+/// A session of the library that takes the lines that the program takes, and
+/// what the program has to write for them by its contract. Each request runs
+/// in the context that `context` gives for its limits and its time.
+pub struct Library<F> {
+    pub session: Session,
+    pub startup: Startup,
+    pub context: F,
+    pub ran: Ran,
+    number: u64,
+}
+
+impl<F: FnMut(Startup) -> Context> Library<F> {
+    pub fn new(startup: Startup, context: F) -> Self {
+        Self {
+            session: Session::new(),
+            startup,
+            context,
+            ran: Ran::new(0, b"", b""),
+            number: 0,
+        }
+    }
+
+    /// Takes `line` and returns the outcome of its request, if it asks for one.
+    pub fn take(&mut self, line: &str) -> Option<Outcome> {
+        self.number += 1;
+        let calculation = match read(line.as_bytes()) {
+            Ok(Line::Run(calculation)) => *calculation,
+            Ok(Line::Blank) => return None,
+            Ok(other) => panic!("{line}: {other:?}"),
+            Err(Usage {
+                problem,
+                start,
+                end,
+            }) => {
+                self.report(2, &format!("bytes {start}..{end}: {problem}"));
+                return None;
+            }
+        };
+        let mut context = (self.context)(calculation.changes.applied(&self.startup));
+        let request = request(calculation).with_context_version(self.session.version());
+        let outcome = self.session.execute(&request, &mut context);
+        let failed = outcome.result().is_err();
+        let line = serialize(&outcome, &mut context).ok().or_else(|| {
+            // An error has its line also where the limits leave no room for it.
+            failed.then(|| serialize(&outcome, &mut plain(Startup::default())).unwrap())
+        });
+        if let Some(line) = line {
+            let line = std::str::from_utf8(&line).unwrap();
+            self.ran.out.push(line.strip_suffix('\n').unwrap().into());
+            self.ran.status = self.ran.status.max(failed.into());
+        } else {
+            let mut problem = "the result has no line: Ctrl-C, a limit or the deadline of the \
+                               request stopped it while the line was written"
+                .to_string();
+            if let Some(version) = outcome.committed_context_version() {
+                problem += "; the session has changed all the same, and its version is ";
+                problem += &version.to_string();
+            }
+            self.report(1, &problem);
+        }
+        Some(outcome)
+    }
+
+    /// Adds the diagnostic of the line that was taken last, with its status.
+    fn report(&mut self, status: i32, problem: &str) {
+        let line = format!("kalyx-repl: line {}: {problem}", self.number);
+        self.ran.err.push(line);
+        self.ran.status = self.ran.status.max(status);
+    }
 }
 
 /// The lines that the library gives for `requests` on one session.

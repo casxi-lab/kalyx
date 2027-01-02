@@ -351,7 +351,7 @@ contract links that table rather than duplicating it. It reads the table so:
 ## Testing obligations
 
 The unit tests of `repl/src/options.rs`, `repl/tests/session.rs`,
-`repl/tests/program.rs`, `repl/tests/interrupt.rs`, the tests of
+`repl/tests/program.rs`, `repl/tests/interrupt.rs`, `repl/tests/entries.rs`, the tests of
 `xtask/src/guard/repl.rs` and, for `kalyx repl`, those of `src/main.rs` and
 `tests/cli.rs` cover the items below, but for the parts marked planned. The
 test suites and the repository checks must cover:
@@ -374,8 +374,12 @@ test suites and the repository checks must cover:
    `:meta` (exit `2`), top-level `let`, missing required operands on recognized
    commands (exit `2`), every case of `repl/tests/fixtures/lines.tsv` with its
    request or its place, and random requests written as a line and read back.
-   Planned: top-level `let` vs program-local `let`, and a completeness test
-   failing if any dispatch-table operation lacks a REPL invocation form.
+   A completeness test, which fails if any dispatch-table operation
+   lacks a REPL invocation form:
+   `every_operation_can_be_written_in_the_session` in `repl/tests/entries.rs`
+   runs a written line for each, and `an_operation_without_a_form_fails_the_check`
+   takes each of them away.
+   Planned: top-level `let` vs program-local `let`.
 4. **Three-entry byte parity and sequential replay (planned).** Byte-for-byte `serialize`
    equivalence across library, one-shot CLI, and REPL for representative
    requests (including `value`, `answer` with trailing decimal fields, `state`,

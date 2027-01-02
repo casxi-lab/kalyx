@@ -4,9 +4,9 @@
 //! rows hold one request for each operation of the dispatch table but
 //! `session-vars`, in the order of the table; the rest add every role of
 //! `precision`, repeated roles, texts that a line escapes, states, errors in
-//! every operand and requests at their limits. The tests of the program and
-//! those of the command entry use the same table, so an operation without a row
-//! fails both.
+//! every operand and requests at their limits. The tests of the program, those
+//! of the command entry and those of the interactive session in `repl/` use the
+//! same table, so an operation without a row fails them.
 
 use kalyx::{Limits, Request};
 
