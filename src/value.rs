@@ -28,7 +28,7 @@ mod payload_tests;
 mod polynomial;
 mod results;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::fmt;
 use std::rc::Rc;

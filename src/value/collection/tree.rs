@@ -116,8 +116,8 @@ fn take_children_of<A>(mut item: Tree<A>) -> Vec<Tree<A>> {
 
 /// Charges `units` of work, exactly as [`Context::charge`].
 ///
-/// The functions that the planned proof target covers charge through this
-/// function, so that the target cuts a function of its own in place of a
+/// The functions that the proof target `collection-tree-text` covers charge
+/// through this one, so that the target cuts a function of its own in place of a
 /// method that other targets reach as well.
 pub(super) fn charge(context: &mut Context, units: u64) -> Result<()> {
     context.charge(units)

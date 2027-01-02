@@ -307,8 +307,8 @@ multi-round precision escalation through `approximate`) is verified by
 The single precision-escalation driver (`src/numerical/driver.rs`) and offline
 reference fixtures (`tests/fixtures/{mpmath-elementary,mpmath-registry-random,dlmf-elementary}.tsv`)
 are implemented at tier A1 (outside the provable Rust subset `paths` block
-below); the numerical commands (`precision`, `ball`, `round`, `approx`) follow
-in release 0.3.
+below), and so are the numerical commands (`precision`, `ball`, `round`,
+`approx`), in `src/command/numerical.rs`.
 
 ### Single precision-escalation driver
 
