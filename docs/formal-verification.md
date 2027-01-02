@@ -51,30 +51,29 @@ replays the hand-written Lean: today the qualification proofs and the
 definitions that they use, and the specifications of the coefficient fields, of
 the term core, of the polynomials and of the multivariate polynomials with their
 statements, replays and the theorems of their statements, whose state
-`verification/statements.json` records (449 proved statements and 13 planned
-ones, which are about the code of the function registry).
-`verification/open.json` holds 25 open obligations, in the contracts of four of
-the five carried A3 target components (1 targeted at release `0.3` and 24
-deferred to release `0.4`); `cargo xtask formal check` checks those tables,
-`open.json` (up to stage `0.4`), the A3 coverage ratchet (`inventory::RATCHET`),
-and the target, lane, shard, waiver, axiom, derived-item and survivor
-registries, passing with 0 problems (27 files, 293 functions, 326 derived, 25
-open). Before these counts its report names, for each formal target with
-functions in `unclosed`, those functions, about which the target has no theorem,
-and after them each list of [source mutants](#source-mutants) that does not
+`verification/statements.json` records (462 proved statements and no planned
+one).
+`verification/open.json` holds 24 open obligations, in the contracts of three of
+the five carried A3 target components, all deferred to release `0.4`;
+`cargo xtask formal check` checks those tables, `open.json` (up to stage `0.4`),
+the A3 coverage ratchet (`inventory::RATCHET`), and the target, lane, shard,
+waiver, axiom, derived-item and survivor registries, passing with 0 problems (27
+files, 293 functions, 326 derived, 24 open). Before these counts its report
+names, for each formal target with functions in `unclosed`, those functions,
+about which the target has no theorem, and after them each list of
+[source mutants](#source-mutants) that does not
 record which functions it tried. A2-only modules stay in the contract `paths`
 module list and the `subset` check without per-function inventory coverage or
 `open.json` entries. The `formal` step of `cargo xtask check` runs
 `cargo xtask formal check` and replays the vector fixture in the pinned image.
-Twelve of the registered proof targets are formal, and
-`function-registry-lookup` and `function-registry-items` are planned;
+All fourteen registered proof targets are formal;
 `verification/targets.json` records the state of each.
 
 ## Release 0.3 statement
 
 Release 0.3 synchronizes the proof tooling, closes the sharded proof gate, and
 updates the carried open obligations to function-level `0.3` and `0.4` stages.
-The code proved at tier A3 is that of the twelve formal targets of
+The code proved at tier A3 is that of the fourteen formal targets of
 `verification/targets.json`: `monomial-orders` (13 functions of
 `src/multivariate/order.rs`), `prime-field` (6 functions of
 `src/coefficient/prime.rs`), `result-states` (4 functions of `src/error.rs`,
@@ -116,7 +115,7 @@ statements that the results enclose the exact ones and which endpoints they
 have, like the vectors of the functions that reach a directed helper, also take
 `Primitives.Refines`, as the
 [binary64 contract](components/binary64/contract.md#hypotheses-of-the-targets-for-directed-rounding-intervals-and-double-double-arithmetic)
-states) and `binary64-double-double` (11 functions of
+states), `binary64-double-double` (11 functions of
 `src/binary64/double_double.rs`; the extraction cuts six private functions, and
 how each of them behaves is a premise, which is not proved, of the proofs that
 reach it: those about `normalize`, `nonfinite_input` and the methods
@@ -128,11 +127,18 @@ error bounds; all of these but the proofs about `nonfinite_input`,
 for operands $a$ and $b$ that satisfy the invariant, that of a product only
 where $a b = 0$ or $\lvert a b \rvert \ge 2^{-916}$, and a result is proved to
 exist where $\lvert a \rvert + \lvert b \rvert$, or $\lvert a b \rvert$ for a
-product, is at most $2^{1022}$, as the same contract states). Its other two
-targets, `function-registry-lookup` and `function-registry-items`, are planned,
-and a function does not count as proved by being listed in one of them.
-`verification/statements.json` registers 449 proved statements and 13 planned
-statements (`sorry` count 13, statement hash
+product, is at most $2^{1022}$, as the same contract states),
+`function-registry-lookup` (`lookup`, `resolve` and `record` of
+`src/registry.rs`, and `named` of the same file for records with a length of at
+most 8, the capacity of a name; the extraction cuts `text`, which builds the
+message of the error of `resolve`, and the proofs assume nothing about it: that
+it returns, and with it `resolve` for a name that the registry does not hold, is
+trusted after review, not proved, as the
+[registry contract](components/registry/contract.md#refinement-of-the-lookup-and-the-items)
+states) and `function-registry-items` (`items` and `identity` of the same file,
+whose proofs take no premise either).
+`verification/statements.json` registers 462 proved statements and no planned
+statement (`sorry` count 0, statement hash
 `8e0b31b397013dbbce1f1cb0a740ff797939c681`) across the registered
 specifications. An A2 component is described as "specification checked", never
 as "verified". Composition and linking theorems (tier A4) remain unassigned
@@ -146,7 +152,7 @@ and unclosed.
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`, including `Guarantee`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`), dependency extraction (`dependencies`) | A1 (tested with a written contract) | None (no A3 target; Chinese remaindering in `number` is planned for A2 in release `0.4`) |
 | Errors and result states (`error`) | A3 (implementation proved) for 9 functions: the 4 of the result-state core under the formal target `result-states`, with 13 proved statements in `Kalyx.Proofs.ResultStates.*` (7 about the specification, 6 of the refinement), and the 5 that build and read the errors of the request context (`Error::resource_limit`, `cancelled` and `deadline_exceeded`, `LimitExceeded::new` and `id`) under `context-budget-core`, where it is a premise and not proved that the two functions that build the texts return normally; A1 (tested with a written contract) for the rest | No open obligation ([errors contract](components/errors/contract.md#open-obligations)) |
 | Context and limits (`context`) | A3 (implementation proved) for 38 functions under the formal target `context-budget-core`, with 19 proved statements in `Kalyx.Proofs.ContextBudgetCore.*`: the 31 of the accounting core in `src/context.rs` and 7 in `src/context/` that they reach, where it is a premise and not proved that the four functions that the extraction cuts return normally ([context contract](components/context/contract.md#refinement-of-the-accounting-core)); A1 (tested with a written contract) for the rest | 16 [open entries](components/context/contract.md#open-obligations), all deferred to `0.4`: the frame table, the two constructors and `Context::fmt` |
-| Function registry (`registry`) | A1 (tested with a written contract); its specification has 17 proved statements in `Kalyx.Proofs.Registry.*` | A3 planned for the registry core (targets `function-registry-lookup` and `function-registry-items`, registered as planned, with 13 planned statements in `Kalyx.Proofs.RegistryLookup.*` (7) and `Kalyx.Proofs.RegistryItems.*` (6)): 1 open entry at `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Function registry (`registry`) | A3 (implementation proved) for 6 functions of `src/registry.rs`: `named`, `lookup`, `resolve` and `record` under the formal target `function-registry-lookup`, with 7 proved statements in `Kalyx.Proofs.RegistryLookup.*`, where it is trusted after review and not proved that `text`, which the extraction cuts, returns normally, and with it `resolve` for a name that the registry does not hold, and `items` and `identity` under `function-registry-items`, with 6 proved statements in `Kalyx.Proofs.RegistryItems.*`; A1 (tested with a written contract) for the rest; its specification has 17 proved statements in `Kalyx.Proofs.Registry.*` | No open obligation ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked; 28 proved statements in `Kalyx.Proofs.Fields`); A3 (implementation proved) for the 6 functions of the `u32` prime-field core, under the formal target `prime-field` | 7 open entries for the rest of the prime fields, all deferred to `0.4` ([numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked; 42 proved statements in `Kalyx.Proofs.Terms.*`) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked; 58 proved statements in `Kalyx.Proofs.Polynomials.*`) for univariate polynomials and the polynomial ring as a coefficient ring; A1 for the rest | None (no A3 target) |
@@ -162,10 +168,10 @@ and planned foundations beyond release `0.3`.
 
 ### Open obligations and target releases
 
-`verification/open.json` holds **25** open obligations, in the contracts of four
-of the five carried A3 target components (`cargo xtask formal check` reports
-`27 files, 293 functions, 326 derived, 25 open` and `0 problems`):
-**1** targeted at release `0.3` and **24** deferred to release `0.4`.
+`verification/open.json` holds **24** open obligations, in the contracts of
+three of the five carried A3 target components (`cargo xtask formal check`
+reports `27 files, 293 functions, 326 derived, 24 open` and `0 problems`).
+None is targeted at release `0.3`, and all **24** are deferred to release `0.4`.
 
 | Contract | Total | Stage `0.3` | Stage `0.4` | Scope breakdown |
 | --- | --- | --- | --- | --- |
@@ -173,18 +179,19 @@ of the five carried A3 target components (`cargo xtask formal check` reports
 | [context/contract.md](components/context/contract.md#open-obligations) | 16 | 0 | 16 | `0.3`: none; the formal target `context-budget-core` closed the 31 accounting-core functions in `src/context.rs`. `0.4`: 13 frame-table functions (`Vec::truncate` library-model differential checking), 2 observer-adapter constructors (`Context::new`, `Context::with_observers`, `Box<dyn Clock>` / `Box<dyn CancelProbe>` boundary unsupported by the pinned extractor) and `Context::fmt` (the trait object `&dyn Debug` of `DebugStruct::field`, unsupported likewise) |
 | [errors/contract.md](components/errors/contract.md#open-obligations) | 0 | 0 | 0 | None; the formal target `result-states` closed the 4 functions of the result-state core (`src/error.rs#Cap::message`, `Halt::from`, `evaluation_stop`, `settle`) |
 | [multivariate/contract.md](components/multivariate/contract.md#open-obligations) | 1 | 0 | 1 | `0.4`: `src/multivariate/order.rs#MonomialOrder::fmt`, outside the comparison core that the formal target `monomial-orders` proves |
-| [registry/contract.md](components/registry/contract.md#open-obligations) | 1 | 1 | 0 | `0.3`: function registry core (`src/registry.rs`) |
-| **Total** | **25** | **1** | **24** | Four of the five carried A3 target components; `inventory::RATCHET` lists the code of all five, and of the binary64 and series targets and `collection-tree-text` |
+| [registry/contract.md](components/registry/contract.md#open-obligations) | 0 | 0 | 0 | None; the formal targets `function-registry-lookup` and `function-registry-items` closed the function registry core (`src/registry.rs`), 6 functions in their `proves` lists and `text` in the `unclosed` list of the first |
+| **Total** | **24** | **0** | **24** | Three of the five carried A3 target components; `inventory::RATCHET` lists the code of all five, and of the binary64 and series targets and `collection-tree-text` |
 
 - `docs/components/numbers/contract.md` and
   `docs/components/context/contract.md` record updated per-group carriers
   matching the synchronized gate, all at stage `0.4`. The contract of
-  `registry` keeps one entry at stage `0.3`, `src/registry.rs`, whose two proof
-  targets, `function-registry-lookup` and `function-registry-items`, are
-  registered as planned; the entry stays until they become formal. The contract
-  of `multivariate` keeps one at stage `0.4`, `MonomialOrder::fmt`, which is
+  `multivariate` keeps one at stage `0.4`, `MonomialOrder::fmt`, which is
   outside the comparison core of the formal target `monomial-orders`. The
-  `errors` contract has none left.
+  `errors` and `registry` contracts have none left. The entry that `registry`
+  had, `src/registry.rs`, was for the whole file; the `proves` and `unclosed`
+  lists of its two formal targets, `function-registry-lookup` and
+  `function-registry-items`, now account for all its functions but the derived
+  ones.
 - The target `context-budget-core` of the carried component `context` is a
   formal target of `verification/targets.json`. The 31 functions of
   `src/context.rs` that it proves have no entry in `verification/open.json` any
@@ -243,7 +250,7 @@ and expanded open-obligation counts are in
 | Parser (`syntax`), command entry and output serialization (`command`), integer kernel (`number`), exact polynomial algebra over $\mathbb{Q}$ (`algebra`), elimination skeleton (`elimination`), assumption system (`assumptions`), shared result types (`shared`), function values (`functions`), real root isolation and algebraic numbers (`real_roots`), real sets and inequalities (`real_sets`) | A1 (tested with a written contract) | None |
 | Errors and result states (`error`) | A1 (tested with a written contract) | Originally 4 open entries for the result-state core (`src/error.rs#Cap::message`, `src/error.rs#Halt::from`, `src/error.rs#evaluation_stop`, `src/error.rs#settle`); closed in 0.3 by the formal target `result-states` ([errors contract](components/errors/contract.md#open-obligations)) |
 | Context and limits (`context`) | A1 (tested with a written contract) | Originally 1 coarse entry (`src/context.rs`) in 0.2; expanded in 0.3 to 47 open entries (31 at `0.3`, 16 deferred to `0.4`); the 31 closed in 0.3 by the formal target `context-budget-core`, so that `verification/open.json` holds the 16 at `0.4` ([context contract](components/context/contract.md#open-obligations)) |
-| Function registry (`registry`) | A1 (tested with a written contract) | 1 open entry in `verification/open.json` (`src/registry.rs`), stage `0.3` ([registry contract](components/registry/contract.md#open-obligations)) |
+| Function registry (`registry`) | A1 (tested with a written contract) | Originally 1 coarse entry (`src/registry.rs`); closed in 0.3 by the formal targets `function-registry-lookup` and `function-registry-items` ([registry contract](components/registry/contract.md#open-obligations)) |
 | Coefficient-field interface and fields (`coefficient`) | A2 (specification checked) | Originally 2 coarse entries (`src/coefficient/prime.rs`, `src/coefficient/prime`) in 0.2; expanded in 0.3 to 13 open entries in `verification/open.json` (6 at `0.3`, 7 deferred to `0.4`; [numbers contract](components/numbers/contract.md#open-obligations)) |
 | Term core and canonical forms (`term`) | A2 (specification checked) for canonical forms; A1 for the rest | None (no A3 target) |
 | Univariate polynomials (`polynomial`) | A2 (specification checked) | None (no A3 target) |
@@ -311,9 +318,9 @@ and expanded open-obligation counts are in
 | `verification/lanes.json` | Schema-1 lane partition of the hand-written Lean into 17 component lanes, each with its components and its budget: `fields` (600 s), `terms` (900 s), `polynomials` (840 s), `multivariate` (780 s), `value` (900 s), `context` (600 s), `context-budget` (900 s), `binary64` (900 s), `binary64-intervals` (900 s), `binary64-double-double` (900 s), `encoding` (900 s), `enclosures` (900 s), `result-states` (600 s), `series` (900 s), `collections` (900 s), `registry` (900 s) and `registry-code` (900 s); the first five also list their own two-segment `Statements`, `SpecTests` and (for `fields`) `Proofs` modules, and the budgets of the first four come from hosted run `50396935367` (`9a99347d4a64afe80d99245eda5312d9c2f92fa3`) |
 | `verification/shards.json` | Schema-1 shard measurement record, with an entry for each measured part of the gate (the qualification, a component lane or a part of a proof target): its wall time, disk peak and cgroup memory peak, and the hosted run and the commit they come from |
 | `verification/waivers.json` | Schema-1 registry of time-bounded target waivers; empty (0 entries) |
-| `verification/statements.json` | The statement hash (`8e0b31b397013dbbce1f1cb0a740ff797939c681`) and the 449 proved and 13 planned statements of the registered specifications ([statements and proofs](#statements-and-proofs)) |
-| `verification/open.json` | The 25 open obligations (1 at stage `0.3`, 24 at stage `0.4`) that the contracts of four of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
-| `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, the functions that were searched, where the tool recorded them, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits, and `binary64-double-double` has none, since the tool has not run on it. No list has a survivor; `formal check` names the functions with one of the class `no-theorem`. For every list but that of `prime-field`, what it leaves out, and which rejected edits a caller cannot observe, is in the [binary64](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets), [numerical](components/numerical/contract.md#generated-source-mutants-of-the-series-targets), [context](components/context/contract.md#generated-source-mutants-of-the-accounting-core), [value](components/value/contract.md#generated-source-mutants-of-the-tree-and-text-core) and [multivariate](components/multivariate/contract.md#generated-source-mutants-of-the-comparison-core) contracts; for that of `prime-field` it is under [source mutants](#source-mutants) |
+| `verification/statements.json` | The statement hash (`8e0b31b397013dbbce1f1cb0a740ff797939c681`) and the 462 proved statements of the registered specifications, none of which is planned ([statements and proofs](#statements-and-proofs)) |
+| `verification/open.json` | The 24 open obligations (all at stage `0.4`) that the contracts of three of the five carried A3 target components list, generated by `cargo xtask formal check --write` ([module list](#module-list)) |
+| `verification/mutants/` | The lists of the source mutants that `cargo xtask formal mutants` generated for a formal target on `main`, one file for each target, with the counts, the run, the functions that were searched, where the tool recorded them, and a class and a reason for each survivor. `result-states` has no list, since its functions hold nothing that the tool edits, and `binary64-double-double`, `function-registry-lookup` and `function-registry-items` have none, since the tool has not run on them. No list has a survivor; `formal check` names the functions with one of the class `no-theorem`. For every list but that of `prime-field`, what it leaves out, and which rejected edits a caller cannot observe, is in the [binary64](components/binary64/contract.md#generated-source-mutants-of-the-formal-targets), [numerical](components/numerical/contract.md#generated-source-mutants-of-the-series-targets), [context](components/context/contract.md#generated-source-mutants-of-the-accounting-core), [value](components/value/contract.md#generated-source-mutants-of-the-tree-and-text-core) and [multivariate](components/multivariate/contract.md#generated-source-mutants-of-the-comparison-core) contracts; for that of `prime-field` it is under [source mutants](#source-mutants) |
 | `xtask/src/formal/` | The commands of `cargo xtask formal` |
 | `xtask/src/subset.rs` | The `subset` step of `cargo xtask check` |
 
