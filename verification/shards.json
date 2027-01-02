@@ -160,6 +160,22 @@
       "cgroup_memory_peak": 3362680832,
       "run_id": "51687794920",
       "commit": "ed75ff50282c44e680f8887c525e6e545533b860"
+    },
+    {
+      "part": "target/binary64-double-double/1",
+      "disk_peak": 569569280,
+      "seconds": 377.119,
+      "cgroup_memory_peak": 6234054656,
+      "run_id": "53260295406",
+      "commit": "ac5c8ccd3b27e37d99463cfbe0b0f099dd84380c"
+    },
+    {
+      "part": "lane/binary64-double-double",
+      "disk_peak": 333864960,
+      "seconds": 317.872,
+      "cgroup_memory_peak": 3242483712,
+      "run_id": "53260295406",
+      "commit": "ac5c8ccd3b27e37d99463cfbe0b0f099dd84380c"
     }
   ]
 }
