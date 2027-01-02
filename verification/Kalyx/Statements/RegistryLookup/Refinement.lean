@@ -21,10 +21,11 @@ registry contract (`docs/components/registry/contract.md`, "Identity fields" and
 `LookupRepresentationFaithful` says that the readings of the code lose nothing,
 which the statements of the table need to mean what they seem to mean, and
 `LookupInvertsRecord` joins `lookup` and `record` in the code itself. With them,
-what `RecordsFollowKeys` and the first clause of `LookupFindsNames` of
-`Kalyx.Statements.Registry.Records` say about the specification holds for the
-code. The two clauses about `resolve` hold for it as far as `ResolveRefines`
-goes, which says how it treats `registry.text`.
+what `RecordsFollowKeys` of `Kalyx.Statements.Registry.Records` says about the
+record of each key, and the first clause of `LookupFindsNames`, hold for the code.
+The order in which the code stores the records is not stated. The two clauses
+about `resolve` hold for it as far as `ResolveRefines` goes, which says how it
+treats `registry.text`.
 
 No statement has a hypothesis. `NamedRefines` speaks of the records whose length
 is at most the eight bytes that a name has.
@@ -56,10 +57,11 @@ def Faithful {A B : Type} (of : A → B) : Prop := ∀ a1 a2 : A, of a1 = of a2 
 It rejects a reading that leaves out a field, that stops after the first
 `length` bytes of a name, that leaves out the role of an unused position, or
 that sends two identifiers to one key. Under such a reading the statements below
-would hold for code that errs in the same part. It allows a reading that
-exchanges two constructors, such as two keys, and loses nothing:
-`LookupVectorWitnesses` and the checks of
-`Kalyx.SpecTests.RegistryLookup.VectorTests` compare the constructors by name. -/
+would hold for code that errs in the same part. It allows a reading that loses
+nothing and exchanges two constructors, such as two keys, or two positions, such
+as those of the two roles: `LookupVectorWitnesses` and the checks of
+`Kalyx.SpecTests.RegistryLookup.VectorTests` compare the constructors by name, and
+the positions. -/
 def LookupRepresentationFaithful : Prop :=
   (Faithful keyOf ∧ ∀ key : Key, ∃ id, keyOf id = key) ∧
     (Faithful roleOf ∧ ∀ role : Role, ∃ r, roleOf r = role) ∧

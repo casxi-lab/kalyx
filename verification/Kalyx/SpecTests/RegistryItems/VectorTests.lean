@@ -14,12 +14,12 @@ decidable equality, so the comparison is one of their readings. All 429 cells of
 the items and the ten entries of the identity list are compared, and the table
 that is read from the code with the registry.
 
-A reading that exchanges two names loses nothing, so
-`ItemsRepresentationFaithful` allows it, and such a pair in the code and in the
-reading would pass the comparison of the cells. The last two sections compare
-each constructor of the 35 slot enumerations, of the identifiers and of the three
-enumerations of the identities with the one of its name, and each field with the
-slot of its name.
+A reading that exchanges two names, or two fields of one enumeration, loses
+nothing, so `ItemsRepresentationFaithful` allows it, and such a pair in the code
+and in the reading would pass the comparison of the cells. The last two sections
+compare each constructor of the 35 slot enumerations, of the identifiers and of
+the three enumerations of the identities with the one of its name, and each field
+with the slot of its name.
 -/
 
 namespace Kalyx.SpecTests.RegistryItems.VectorTests

@@ -823,13 +823,13 @@ domain of its left side.
 only with its proof.
 
 - **Specified here.** The specification computes the set, the facts to be
-  proved, from its own table of the registry, so a changed label changes the
-  set. Of the 308 labels of the 28 filled slots, 237 are in it; 60 state
-  nothing of the function: `NoValue`, `NoFamily`, `NoSignRule`,
-  `SingleValued`, `NotEligible` and the quarter-turn tables of the records
-  without the family `QuarterTurns`; and 11, those of the regular-point
-  method, are not verified by any statement. With the ten identities the set
-  has 247 facts. The statement `VerifiedFacts` says that every one of them
+  proved, from its own table of the registry, so another label in a filled slot
+  other than that of the regular-point method changes the set. Of the 308
+  labels of the 28 filled slots, 237 are in it; 60 state nothing of the
+  function: `NoValue`, `NoFamily`, `NoSignRule`, `SingleValued`, `NotEligible`
+  and the quarter-turn tables of the records without the family `QuarterTurns`;
+  and 11, those of the regular-point method, are not verified by any statement.
+  With the ten identities the set has 247 facts. The statement `VerifiedFacts` says that every one of them
   holds, and that in every table the only labels of the other 27 slots left
   out are those that state nothing; it lists these by name and does not read
   them from the function that computes the set. The statement
@@ -935,7 +935,8 @@ of the registry is at tier A3.
   table of the code is the table `registry` of the specification. 14 of the 17
   statements about the specification speak of this table, those of
   `verification/Kalyx/Statements/Registry/Items.lean`, so each of them carries
-  over to the code. `RecordsFollowKeys` carries over by `RecordRefines`, and
+  over to the code. `RecordsFollowKeys` carries over by `RecordRefines` in what it
+  says of the record of each identifier, not in the order of the records, and
   `LookupFindsNames` by `LookupRefines`, `LookupInvertsRecord` and
   `ResolveRefines`, the part about the error of the entry only as far as the next
   point says. `CallErrorOrder` is about the two checks that the call constructor
@@ -945,24 +946,32 @@ of the registry is at tier A3.
   13 refinement statements.
 - **What is trusted.** No statement has a hypothesis. The translation leaves one
   function without a body, the private function `text`, which builds the message
-  of the error of the entry. `ResolveRefines` assumes nothing about it: for a
-  name that the registry does not hold, it equates the call of `resolve` with the
+  of the error of the entry. `ResolveRefines`, and `LookupVectorWitnesses` with its
+  13 vectors of `resolve` for names that the registry does not hold, assume
+  nothing about it: for such a name they equate the call of `resolve` with the
   call of `text` and what follows it, and if `text` did not return, neither
   would `resolve`. So the kind, the span and the missing cause frames of the
   error are stated of the code. That `text` returns normally, and with it
   `resolve` for such a name, is trusted after review, and so is that `text` is
   one call of `String::from`. The text of the message is not stated.
+- **What is not stated.** Besides the text of the message, no statement gives the
+  order in which the code stores its three static tables, the records, the items
+  and the identity list: the functions of both targets read them by a name or an
+  identifier, so another order, with the accesses changed to match, gives the same
+  results. Nor does a statement bound the work of a lookup or say that it is not
+  charged: `LookupRefines` says that `lookup` returns, not after how many steps.
 - **The labels themselves.** The 14 statements allow a wrong label that is true
   of its record or states nothing of it, and `ItemsRefine` does not, since it
   compares the labels. The representation statements allow a reading of the code
-  that exchanges two names and loses nothing. The vectors and the specification
-  tests in
+  that exchanges two names, two fields of one enumeration or two positions, and
+  loses nothing. The vectors and the specification tests in
   [`verification/Kalyx/SpecTests/RegistryLookup/`](../../../verification/Kalyx/SpecTests/RegistryLookup)
   and
   [`verification/Kalyx/SpecTests/RegistryItems/`](../../../verification/Kalyx/SpecTests/RegistryItems)
   compare by name: every constructor of the identifiers, the roles, the 35 slot
   enumerations and the three enumerations of the identity list, and every field
-  of `FunctionItems`.
+  of `FunctionItems`. They also compare the positions of the quarter turns, of the
+  roles and of the records of an entry.
 - **Mutants.** `verification/targets.json` registers 32 edits of the source, 12
   for the lookup and 20 for the items, and names for each the one theorem that
   must fail on it: for the lookup those of `RecordRefines` (7), `NamedRefines`

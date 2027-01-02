@@ -79,10 +79,12 @@ It rejects a reading that leaves out a field or an entry of the quarter-turn
 table, that stops at `count` of the records of an entry, that sends two labels of
 a slot to one, that gives `Empty` the meaning of a value, or that never gives some
 value of the specification. Under such a reading the statements below would hold
-for code that errs in the same part. It allows a reading that exchanges two
-labels of one enumeration and loses nothing: `ItemsVectorWitnesses` and the
-checks of `Kalyx.SpecTests.RegistryItems.VectorTests` compare the constructors by
-name. -/
+for code that errs in the same part. It allows a reading that loses nothing and
+exchanges two labels of one slot, two slots of one enumeration, such as the values
+at 1 and at -1, two entries of the quarter-turn table, or the two positions of the
+records of an identity: `ItemsVectorWitnesses` and the checks of
+`Kalyx.SpecTests.RegistryItems.VectorTests` compare the constructors, the fields
+and the positions. -/
 def ItemsRepresentationFaithful : Prop :=
   (Faithful keyOf ∧ ∀ key : Key, keyOf (idOf key) = key) ∧
     (Faithful identityIdOf ∧ (∀ x : IdentityId, ∃ id, identityIdOf id = x) ∧
@@ -146,10 +148,10 @@ def IdentityRefines : Prop :=
 
 /-- The table that the two functions of the code give: the items of each record,
 by a call of `items`, and the entries of the identity list, by a call of
-`identity` for each of its identifiers in their order. A call that does not
-return normally gives no label, or no entry. No record of `registry` is without
-labels, and its list has ten entries, so a table with such a call is not
-`registry`. -/
+`identity` for each identifier of `identityIds`, in the order of that list. A call
+that does not return normally gives no label, or no entry. No record of `registry`
+is without labels, and its list has ten entries, so a table with such a call is
+not `registry`. -/
 def codeTable : Table :=
   { items := fun key =>
       match (registry.items (idOf key)).match with
@@ -161,7 +163,11 @@ def codeTable : Table :=
       | _ => [] }
 
 /-- The table read from the code is the registry of the specification: every
-label of every record and every entry of the identity list, in their order.
+label of every record and every entry of the identity list.
+
+The order of the entries is that of `identityIds`, a list of the reading and not
+of the code. So it only makes the two lists comparable, and the order in which the
+static tables of the code hold their records, items and entries is not stated.
 
 The 14 registered statements of `Kalyx.Statements.Registry.Items` speak of
 `registry`, so each of them holds for the table of the code: the domains, the
@@ -170,19 +176,21 @@ derivatives, the analyticity, the inferred classes, the numerical slots, the
 identities, the exempt slots, the verified set, and the false facts that it
 rejects.
 
-It rejects what `ItemsRefine` and `IdentityRefines` reject, and identities in
-another order than that of the contract. -/
+It rejects what `ItemsRefine` and `IdentityRefines` reject. -/
 def CodeTableIsRegistry : Prop := codeTable = registry
 
 /-- The verified set that is computed from the table of the code has 247 facts,
 all different, and each of them holds: what the label states of the function of
 its record, and what the entry states of its two sides. The set is computed by
-`Table.facts`, as that of `registry` is, so a changed label of the code changes
-the set.
+`Table.facts`, as that of `registry` is, so another label in a filled slot other
+than `expansion` changes the set. The 11 labels of `expansion` are not in it, and
+no statement verifies them; `ItemsRefine` compares them with those of the
+specification. It also rejects a quarter-turn table that is `Empty` in part, which
+has no label and which the set may not show.
 
-It rejects a registered fact of the code that is false, a label that is changed
-to one that states nothing, which leaves the set with fewer facts, and a table
-that gives no facts at all. -/
+It rejects a false fact in the set, a label in it that is changed to one that
+states nothing, which leaves the set with fewer facts, and a table that gives no
+facts at all. -/
 def CodeFactsHold : Prop :=
   (∀ fact ∈ codeTable.facts, fact.Holds) ∧ codeTable.facts.length = 247 ∧ codeTable.facts.Nodup
 

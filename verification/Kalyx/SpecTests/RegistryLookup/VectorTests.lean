@@ -158,8 +158,9 @@ meta def eight : Std.Array U8 8#usize :=
         toStr "abcdefg", toStr "abcdefgh", toStr "abcdefghi", toStr "bbc", toStr "abcdefgg"]).all
     fun bytes => returned (registry.named r bytes) == some ((recordOf r).named (bytesOf bytes))
 
--- A full name is found, and its last byte counts. Beyond the capacity the code
--- reads past the stored bytes and panics, which is why `NamedRefines` has a bound.
+-- A full name is found, and its last byte counts. With a length beyond the capacity,
+-- and a slice of the same length that agrees with all eight stored bytes, the code
+-- reads past them and panics, which is why `NamedRefines` has a bound.
 #guard returned (registry.named (stored eight 8#usize) (toStr "abcdefgh")) == some true
 #guard returned (registry.named (stored eight 8#usize) (toStr "abcdefgg")) == some false
 #guard (returned (registry.named (stored eight 9#usize) (toStr "abcdefghi"))).isNone
