@@ -28,27 +28,32 @@ fixture files (`1,053` data rows in `tests/fixtures/`), the exact-rational
 oracle in `src/test_support/binary64.rs`, unit/property tests across
 `src/binary64/`, and public integration tests in `tests/binary64.rs`. The
 component as a whole is at tier A1 (tested with a written contract). Only these
-42 functions are at tier A3 (implementation proved), under four formal targets
+53 functions are at tier A3 (implementation proved), under five formal targets
 of `verification/targets.json`: `two_sum`, `two_product`, `Binary64::from_bits`,
 `Binary64::to_bits`, `classify`, `abs`, `less_or_equal`, `equal` and `identical`
 under `binary64-eft`; `normalize_positive` under
-`binary64-positive-normalization`; and the 16 functions under
-`binary64-directed` and the 16 under `binary64-interval` that
-[two tables](#refinement-targets-for-directed-rounding-and-intervals) list.
+`binary64-positive-normalization`; the 16 functions under `binary64-directed`
+and the 16 under `binary64-interval` that
+[two tables](#refinement-targets-for-directed-rounding-and-intervals) list; and
+the 11 functions under `binary64-double-double` that
+[another table](#refinement-target-for-double-double-arithmetic) lists.
 Where one of them reaches a function that the extraction leaves without a body,
 what is proved of it rests on the behaviour of that function, which is
 [assumed, not proved](#formal-primitive-assumptions-and-ieee-754-fault-coverage):
 for `two_sum` and `two_product`, that of the primitives that they call (`add`
 and `sub`, `mul` and `fma`); for the directed `add`, `sub`, `mul`, `div` and
 `sqrt`, that of the six private functions through which they reach the
-primitives and `two_sum`; and for `product`, `new`, `add`, `subtract`,
-`multiply`, `reciprocal`, `divide` and `sqrt` of the intervals, that of the
-directed helpers and of `text`. `binary64-interval` assumes of the helpers what
-`binary64-directed` proves, under its own premises, of its own translation. The
-[target for double-double arithmetic](#refinement-target-for-double-double-arithmetic),
-`binary64-double-double`, is planned: its statements and mutants are registered,
-none of its statements is proved, and the functions of
-`src/binary64/double_double.rs` are not among the 42.
+primitives and `two_sum`; for `product`, `new`, `add`, `subtract`, `multiply`,
+`reciprocal`, `divide` and `sqrt` of the intervals, that of the directed helpers
+and of `text`; and for `normalize`, `nonfinite_input`, `from_binary64`,
+`from_parts`, `add`, `subtract` and `multiply` of the double-double numbers,
+that of the six private functions through which they reach the primitives,
+`two_sum`, `two_product` and `String::from`. `binary64-interval` assumes of the
+helpers what `binary64-directed` proves, under its own premises, of its own
+translation, and `binary64-double-double` assumes of the private functions that
+call `two_sum` and `two_product` what `binary64-eft` proves of these two, under
+its own premises, of its own translation. No Lean theorem joins the translations
+of two targets; that their texts agree is checked by review.
 All reproducibility and fixture replay assertions established by this contract
 claim **host bit-exactness only**; target device verdicts are deferred to
 downstream system verification.
@@ -710,7 +715,7 @@ at functions that no other target cuts. The first two belong to the
 [targets](#refinement-targets-for-directed-rounding-and-intervals) for directed
 rounding and for the intervals, the third to the
 [target](#refinement-target-for-double-double-arithmetic) for double-double
-arithmetic, which is registered as planned:
+arithmetic:
 
 - `src/binary64/directed.rs` reaches the primitives and `two_sum` only through
   six private functions: `nearest_add`, `nearest_mul`, `nearest_div`,
@@ -862,9 +867,12 @@ hypothesis. `TwoProductExactHolds` proves the counterpart for products,
 TwoProduct on operands with the values $x$ and $y$ are both finite and
 $\lvert x y \rvert \ge 2^{e_{\min} + p}$, which is $2^{-969}$ for binary64,
 their sum is exactly $x y$. That the double-double algorithms satisfy
-`DDAddBound`, `DDSubBound` and `DDMulBound` with the constants of FP-R09 is not
-part of the specification; it belongs to the refinement of the code, where
-[planned statements](#refinement-target-for-double-double-arithmetic) say it.
+`DDAddBound`, `DDSubBound` and `DDMulBound` with the constants and the
+thresholds of FP-R09 is not part of the specification; it belongs to the
+refinement of the code, where
+[three statements](#refinement-target-for-double-double-arithmetic) say it of
+`add`, `subtract` and `multiply`; they are proved under `Primitives.Refines` and
+hypotheses on the functions at which the target is cut.
 
 The module list of the component checked by the `subset` step of
 `cargo xtask check` holds the six extractable modules and the primitive module,
@@ -887,9 +895,10 @@ small edits of its own, such as another operator, another literal or `false` for
 a condition, in the functions that the target lists in `proves`
 ([source mutants](../../formal-verification.md#source-mutants)). An edit counts
 as rejected when an error of its build falls inside a theorem that the
-obligations of the target list in `verification/targets.json`. The lists of the
-four formal targets of this component, in `verification/mutants/`, record two
-hosted runs: `52093740730` on commit
+obligations of the target list in `verification/targets.json`. The tool has not
+run on `binary64-double-double`, so nothing is said of that target here. The
+lists of the other four formal targets of this component, in
+`verification/mutants/`, record two hosted runs: `52093740730` on commit
 `8fc33980e73cf03ef0a396830f1303aab35a40dc` for the first three targets of the
 table, and the earlier `51445578337` on commit
 `740037bdc6e1df81d70ae6f50a7ad234eb01b7fd` for the last:
@@ -919,8 +928,8 @@ The lists say nothing about two kinds of functions:
   the tool finds something to edit: those of `src/binary64.rs`, and `add`,
   `sub`, `mul`, `div` and `sqrt` of `src/binary64/directed.rs`, which
   `binary64-interval` cuts. In the `proves` of no target are `Error::new`, which
-  `binary64-interval` translates, and the functions that one of the four targets
-  cuts besides those five: `add`, `sub`, `mul` and `fma` of
+  `binary64-interval` translates, and the functions that one of these four
+  targets cuts besides those five: `add`, `sub`, `mul` and `fma` of
   `src/binary64/primitive.rs`, whose behaviour is an
   [assumption](#formal-primitive-assumptions-and-ieee-754-fault-coverage), and
   the six at which `binary64-directed` is cut and `text` of
@@ -1009,8 +1018,9 @@ statements `BitOperationsRefine`, `ComparisonsRefine` and `NeighboursRefine`
 prove of its own translation of the code that they agree with the specification.
 Neither proof has a hypothesis. Two other mutants, one of `next_up` and one of
 `next_down`, belong to `binary64-eft`. With the 16 functions of each of the two
-tables of functions, the 9 that `binary64-eft` lists in `proves` and
-`normalize_positive`, 42 functions of the component are at tier A3.
+tables of functions, the 9 that `binary64-eft` lists in `proves`,
+`normalize_positive` and the 11 of `binary64-double-double`, 53 functions of the
+component are at tier A3.
 
 Functions of `binary64-directed`:
 
@@ -1132,15 +1142,16 @@ table; `outcome-reciprocal-zero-value`, `outcome-reciprocal-crossing-error` and
 
 ### Refinement target for double-double arithmetic
 
-The planned target `binary64-double-double` covers
-`src/binary64/double_double.rs`. Its entry in `verification/targets.json`, its
-21 statements, in `verification/Kalyx/Statements/Binary64DoubleDouble/`, and its
-25 mutants are fixed. The theorem of each statement is still `sorry`, so none of
-them is proved, and the functions of the first table below are not at tier A3.
-Each mutant in the second table is one edit of the source; the gate runs them
-once the target is formal, and the theorem that a mutant names in
-`verification/targets.json` must then fail on it. None has been run yet as a
-mutant of this target.
+The formal target `binary64-double-double` of `verification/targets.json` covers
+`src/binary64/double_double.rs`. Its 21 statements, in
+`verification/Kalyx/Statements/Binary64DoubleDouble/`, are proved, 13 of them
+under
+[hypotheses](#hypotheses-of-the-targets-for-directed-rounding-intervals-and-double-double-arithmetic)
+on how the six functions at which the target is cut behave. These hypotheses are
+not proved; ten of the 13 statements also take `Primitives.Refines`. The 11
+functions of the first table below are at tier A3 under this target. Each of the
+25 mutants in the second table is one edit of the source; the gate runs it, and
+the theorem that it names in `verification/targets.json` must fail on it.
 
 The statements are about the translated code:
 
@@ -1170,12 +1181,9 @@ The statements are about the translated code:
   first states 68 concrete results, the second that the hypotheses below can be
   met together.
 
-Thirteen of the 21 take
-[hypotheses](#hypotheses-of-the-targets-for-directed-rounding-intervals-and-double-double-arithmetic)
-on the functions at which the target is cut. Not stated are the message of a
-fault, the bits of a NaN that one of these functions returns, an error bound for
-operands that violate the invariant, and a relative error for a nonzero product
-below $2^{-916}$ in magnitude.
+Not stated are the message of a fault, the bits of a NaN that a cut function
+returns, an error bound for operands that violate the invariant, and a relative
+error for a nonzero product below $2^{-916}$ in magnitude.
 
 Functions of `binary64-double-double`:
 
@@ -1197,9 +1205,12 @@ Functions of `binary64-double-double`:
 cut, `nearest_add`, `nearest_mul`, `nearest_fma`, `sum_and_error`,
 `product_and_error` and `text`, and four functions that it translates. Three are
 functions of `src/binary64.rs`: `is_finite`, `is_zero` and `negate`.
-`binary64-directed` lists them in `proves`, and here each has a planned
+`binary64-directed` lists them in `proves`, and here each has a proved
 statement, without a hypothesis, about the translation of this target. The
-fourth is `Error::new` of `src/error.rs`, which has no statement of its own.
+fourth is `Error::new` of `src/error.rs`, which has no statement of its own: the
+theorem `error_new_returns`, which the obligation `nonfinite-input` lists, says
+that without a span its translation returns an error of the given kind, with
+neither a span nor a cause frame.
 
 Mutants of `binary64-double-double`, with the methods of `DoubleDouble` named
 without the type:
@@ -1255,8 +1266,8 @@ hypotheses, about the directed operations; `DeliversAdd` is about the directed
 sum. `TextReturns` of the second and of the third is about the function `text`
 of its own file. In the table, $P$ is the provider of the six operations for
 which a statement speaks, and the third column names the statements that take
-the hypothesis. Those of `binary64-double-double` are planned, the others are
-proved.
+the hypothesis. Each of these statements is proved under the hypotheses that it
+takes.
 
 | Target | Function | Hypothesis and the statements that take it | What it says | What supports it |
 | --- | --- | --- | --- | --- |
@@ -1324,11 +1335,11 @@ proved.
 5. The kind of a fault, and that it has no span and no cause frame, is stated
    and follows from the translated `Error::new`. Its message is not stated,
    because the function `text` of either file is assumed only to return.
-6. `DirectedPremisesSatisfiable` and `IntervalPremisesSatisfiable`, which are
-   proved without a hypothesis, state that the hypotheses can be met together
-   and that each excludes some wrong function; they do not show that the
-   functions of Rust meet them. `DoubleDoublePremisesSatisfiable`, whose proof
-   is planned, states the same of the six of `binary64-double-double`.
+6. `DirectedPremisesSatisfiable`, `IntervalPremisesSatisfiable` and
+   `DoubleDoublePremisesSatisfiable`, which are proved without a hypothesis,
+   state for their target that the hypotheses can be met together and that each
+   excludes some wrong function; they do not show that the functions of Rust
+   meet them.
 
 ## Not yet
 
@@ -1337,7 +1348,6 @@ proved.
 | Public `RealBall` bridge exposure (`Binary64Interval::{from_real_ball, to_real_ball}`, `DoubleDouble::to_real_ball`) | 0.3 | Remains `pub(crate)` in `src/binary64/conversion.rs` until `RealBall` is exposed publicly. |
 | Double-double division and square root | 0.6 | Outside the release 0.3 double-double core (`add`, `sub`, `mul`); planned for release 0.6. |
 | Binary64 matrices, numerical linear algebra, and the a-posteriori verification bridge | 0.6 | Planned for release 0.6. |
-| A3 refinement target for double-double arithmetic, `binary64-double-double` | 0.3 | [Registered as planned](#refinement-target-for-double-double-arithmetic): its statements and mutants are fixed, and none of its statements is proved. |
 
 ## Current deviations
 
