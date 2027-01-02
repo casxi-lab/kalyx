@@ -899,6 +899,7 @@ fails when a row of it does not differ or another row does:
 | An option stands after the calculation, where kalyx reads it as text; the replay writes it in front, and the outcome is compared. | 12 lines, 2 tests |
 | `--work` without a number is a usage error of the line, with a diagnostic and no error line. | 1 line, 2 tests |
 | `fexpr` and `f-diff` keep `sqrt(x^2)` for a real `x`; `f-refine` gives `abs(x)`. | 4 lines |
+| The condition that a value is not zero is written with `!=`, as in `0*(1/x)` with `x != 0`. | 2 lines |
 | The series of `sin(x)/x` has no condition `x != 0`. | 1 line |
 | The text of a function is written from its tree, in the syntax of kalyx. | 4 lines |
 | `call f` without parentheses is a syntax error, and not an error of the number of arguments. | 1 line |
