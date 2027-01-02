@@ -70,7 +70,8 @@ private theorem binade_multiple {x : Real} (hx : binary64.repr x) (h0 : Ne x 0) 
   rw [abs_mul, abs_of_pos (two_zpow_pos _), Int.cast_abs]
   rfl
 
-/-- A representable value stays one unit in the last place below the next power of two. -/
+/-- A representable value stays at least one unit in the last place below the next power of
+two. -/
 public theorem input_binade_upper {x : Real} (hx : binary64.repr x) (h0 : Ne x 0) :
     |x| <= (2 - 2 * unitRoundoff) * (2 : Real) ^ Int.log 2 |x| := by
   obtain ⟨n, hn⟩ := binade_multiple hx h0
@@ -90,8 +91,8 @@ public theorem input_binade_upper {x : Real} (hx : binary64.repr x) (h0 : Ne x 0
     _ <= 9007199254740991 * (2 * unitRoundoff * B) := mul_le_mul_of_nonneg_right h3 hq.le
     _ = (2 - 2 * unitRoundoff) * B := by linarith
 
-/-- A representable value that does not open its binade lies one unit in the last place
-above the power of two that does. -/
+/-- A representable value that does not open its binade lies at least one unit in the last
+place above the power of two that does. -/
 public theorem input_binade_gap {x : Real} (hx : binary64.repr x) (h0 : Ne x 0)
     (hne : Ne |x| ((2 : Real) ^ Int.log 2 |x|)) :
     (1 + 2 * unitRoundoff) * (2 : Real) ^ Int.log 2 |x| <= |x| := by

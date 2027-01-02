@@ -205,7 +205,8 @@ private theorem value_ne {d : DoubleDoubleBits} {z : DD} (hd : d.Standard z)
 
 variable {P : Primitives}
 
-/-- The normalization of two parts gives the stored number of their sum. -/
+/-- The normalization of two parts gives the stored number of their sum, when its high part
+is not zero and the error of TwoSum is finite. -/
 private theorem normalize_stored (hP : P.Refines) {v w : BitVec 64} {x y : Real}
     {d : DoubleDoubleBits} {z : DD} (hv : (ofBits v).toReal = some x)
     (hw : (ofBits w).toReal = some y) (hd : d.Standard z) (he : z.value = x + y)
@@ -244,13 +245,14 @@ private theorem normalize_near (hP : P.Refines) {v w : BitVec 64} {x y : Real}
   rw [<- ((primitiveRefinementBoundary.2.2 P hP).2.2.2.2.2.2.2 v w).2.1] at ht
   exact normalize_stored hP hv hw hd he h0 (finite_of_reading ht)
 
-/-- Two parts with the readings of a stored number are normalized to it. -/
+/-- Two parts with the readings of a stored number are normalized to it, when its high part
+is not zero. -/
 private theorem normalize_reads (hP : P.Refines) {v w : BitVec 64} {d : DoubleDoubleBits} {z : DD}
     (hv : (ofBits v).toReal = some z.hi) (hw : (ofBits w).toReal = some z.lo)
     (hd : d.Standard z) (h0 : isZeroBits d.hi = false) : P.ddNormalize v w = some d :=
   normalize_near hP hv hw hd rfl h0 (by rw [sub_self]; exact zero_mem binary64)
 
-/-- A stored number is its own normalization. -/
+/-- A stored number with a nonzero high part is its own normalization. -/
 private theorem normalize_apart (hP : P.Refines) {h l : BitVec 64} {z : DD}
     (hd : (DoubleDoubleBits.mk h l).Standard z) (h0 : isZeroBits h = false) :
     P.ddNormalize h l = some (.mk h l) :=
@@ -335,7 +337,7 @@ private theorem normalize_zeros (hP : P.Refines) (s t : Bool) :
     P.ddNormalize (zeroBits s) (zeroBits t) = some (.mk (zeroBits (s && t)) (zeroBits false)) :=
   normalize_cancel hP (zero_bits s) (by rw [neg_zero]; exact zero_bits t) (add_zeros hP s t)
 
-/-- The normalization of a datum that is not zero and its negation. -/
+/-- The normalization of a finite datum and its negation. -/
 private theorem normalize_opposite (hP : P.Refines) {v w : BitVec 64} {x : Real}
     (hv : (ofBits v).toReal = some x) (hw : w = negateBits v) :
     P.ddNormalize v w = some (.mk (zeroBits false) (zeroBits false)) := by
@@ -396,12 +398,13 @@ private theorem max_units :
   rw [two_zpow_succ]
   ring
 
-/-- The largest finite datum and half a unit in its last place do not reach its double. -/
+/-- The largest finite datum and half a unit in its last place do not exceed its double. -/
 private theorem units_double {t : Real} (ht : 0 < t) :
     (2 ^ 54 - 2) * t + t <= (2 ^ 54 - 2) * t * 2 := by
   linarith
 
-/-- The largest finite datum is further above its binade than a low part is long. -/
+/-- The largest finite datum is above the power of two that opens its binade by at least
+twice a low part below half a unit in its last place. -/
 private theorem units_gap {t y : Real} (h0 : 0 < y) (h : y < t) :
     2 ^ 53 * t + 2 * y <= (2 ^ 54 - 2) * t := by
   linarith
@@ -550,7 +553,7 @@ private theorem turned_corner (hP : P.Refines) :
     rw [h3]
     exact neg_mem binary64 (two_zpow_mem binary64 (by decide) (by decide))
 
-/-- An infinity has no normalization. -/
+/-- An infinity and `1` have no normalization. -/
 private theorem infinite_normalization (hP : P.Refines) :
     P.ddNormalize 0x7ff0000000000000#64 0x3ff0000000000000#64 = none := by
   refine Option.eq_none_iff_forall_ne_some.2 fun d hd => ?_
@@ -632,7 +635,7 @@ private theorem low_bits (hP : P.Refines) {h l : BitVec 64} {z : DD}
   add_zero_bits hP hd.1.2 fun h => hd.2.2 ((isZeroBits_of_reading hd.1.2).1 h)
 
 /-- A sum with one correction, `l`: the high parts sum to `h` with the error `u`, the low
-ones to the datum `t`, and one of `u` and `t` is zero. -/
+ones to the datum `t`, and `u` and `t` to `l`. -/
 private theorem add_apart (hP : P.Refines) {a b : DoubleDoubleBits} {h l t u : BitVec 64}
     {z : DD} (hs : P.ddNormalize a.hi b.hi = some (.mk h u))
     (ht : P.ddNormalize a.lo b.lo = some (.mk t (zeroBits false))) (hc : P.add u t = l)
@@ -688,7 +691,7 @@ private theorem renormalized_sum (hP : P.Refines) :
     (normalize_exact hP h3 tie_down_pair.1.2 h4 (by norm_num) (by decide))
 
 /-- The largest finite datum with the low part `2 ^ 969`, and `2 ^ 969`: the high sum is
-finite, and the two low parts reach the overflow threshold with it. -/
+finite, and its error and the low part reach the overflow threshold with it. -/
 private theorem late_overflow (hP : P.Refines) :
     P.ddAdd (.mk 0x7fefffffffffffff#64 0x7c80000000000000#64)
       (.mk 0x7c80000000000000#64 0x0000000000000000#64) = none := by
@@ -913,7 +916,7 @@ private theorem corrected_overflow (hP : P.Refines) :
   rw [h5, h4]
   exact units_correction (two_zpow_pos 970)
 
-/-- A product with a factor of zero is `+0`, whatever the sign of the factor. -/
+/-- A zero of either sign times `(1, 2 ^ (-60))` is `+0`. -/
 private theorem zero_product (hP : P.Refines) (s : Bool) :
     P.ddMul (.mk (zeroBits s) (zeroBits false))
         (.mk 0x3ff0000000000000#64 0x3c30000000000000#64) =

@@ -114,8 +114,8 @@ private theorem abs_value_le (hx : x.Normalized binary64) (h0 : Ne x.hi 0) :
   linarith [input_binade_upper hx.1 h0, low_binade_bound hx h0, mul_pos unitRoundoff_pos hp]
 
 /-- The scales of the operands of the error domain: a product of at least `2 ^ -916` keeps
-the scale from `2 ^ -918` on, and a finite product of the high parts keeps it below the
-top binade. -/
+the scale from `2 ^ -918` on, and a finite product of the high parts keeps it at most
+`2 ^ 1023`, which opens the top binade. -/
 private theorem scale_range (hx : x.Normalized binary64) (hy : y.Normalized binary64)
     (hx0 : Ne x.hi 0) (hy0 : Ne y.hi 0) (ht : |x.hi * y.hi| < binary64.threshold)
     (hf : (2 : Real) ^ (-916 : Int) <= |x.value * y.value|) :

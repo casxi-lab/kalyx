@@ -172,7 +172,7 @@ private theorem abs_sum_le (e0 e1 e2 e3 : Real) :
     |e0 + e1 + e2 + e3| <= |e0| + |e1| + |e2| + |e3| := by
   linarith [abs_add_le e0 e1, abs_add_le (e0 + e1) e2, abs_add_le (e0 + e1 + e2) e3]
 
-/-- The four errors together, when the last addition is exact. -/
+/-- The first three errors together, which are all when the last addition is exact. -/
 private theorem total_of_exact {e0 e1 e2 V : Real} (hu : 0 < u) (hu1 : 1024 * u <= 1)
     (hS : 0 < S) (hh : S <= |h|) (hV : |h| - 8 * u * S <= V) (h0 : |e0| <= 4 * u ^ 3 * S)
     (h1 : |e1| <= u ^ 2 * S) (h2 : |e2| <= 2 * u ^ 2 * S) :

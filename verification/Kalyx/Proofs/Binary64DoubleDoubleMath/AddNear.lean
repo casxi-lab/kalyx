@@ -5,7 +5,6 @@ public import Kalyx.Proofs.Binary64DoubleDoubleMath.AddTrace
 import Kalyx.Proofs.Binary64.Format
 import Kalyx.Proofs.Binary64.HalfUlpBounds
 import Kalyx.Proofs.Binary64.TwoSumResiduals
-import Kalyx.Proofs.Binary64.DoubleDoubleParts
 import Kalyx.Proofs.Binary64DoubleDoubleMath.Operands
 import Kalyx.Proofs.Binary64DoubleDoubleMath.AddCancellation
 import Mathlib.Util.CountHeartbeats
@@ -26,7 +25,6 @@ open Kalyx.Spec.Binary64
 open Kalyx.Proofs.Binary64.Format
 open Kalyx.Proofs.Binary64.HalfUlpBounds
 open Kalyx.Proofs.Binary64.TwoSumResiduals
-open Kalyx.Proofs.Binary64.DoubleDoubleParts
 open Kalyx.Proofs.Binary64DoubleDoubleMath.Operands
 open Kalyx.Proofs.Binary64DoubleDoubleMath.AddTrace
 open Kalyx.Proofs.Binary64DoubleDoubleMath.AddCancellation

@@ -83,8 +83,8 @@ private theorem nearest_error_safe {x : Real} (hx : |x| <= 2048 * safeUnit) :
     ((ht.trans (threshold_lt binary64)).trans_le (two_zpow_le_two_zpow (by decide))) ht
   rwa [show (1013 : Int) - 1 = 1012 by norm_num] at h
 
-/-- A rounded operation with a result of the magnitude `B` in the safe range passes the
-check `finite`, and moves the result by at most one unit. -/
+/-- A rounded operation whose exact result has a magnitude of at most `B` in the safe range
+passes the check `finite`, and moves the result by at most one unit. -/
 public theorem rounds_safe {w : BitVec 64} {z B : Real} (h : Rounds w z) (hz : |z| <= B)
     (hB : B <= 2048 * safeUnit) :
     finiteBits w = some w /\ (ofBits w).toReal = some (binary64.nearest z) /\
