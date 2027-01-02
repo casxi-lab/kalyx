@@ -406,14 +406,14 @@ states which functions of the platform math library the program does call.
 The command fails when the library or a dependency uses a path below
 `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
 `std::thread`, one of the names and paths that the guard denies, such as
-`HashMap`, a macro that prints, or `std` in a way that hides what is used, as
-through a glob or `crate::std`, and when the library detects features of the
-processor. So the library itself writes no output and reads no argument; only
-the message of a panic, which the panic handler of `std` writes, is not
-covered. The command also fails when a dependency with `std` has an
-`include!`, a `#[path]` attribute or a file module declared in a macro, since
-a file could then go unread, and when the export differs from the file, which
-`cargo xtask interfaces --write` brings up to date. A test of xtask makes the
+`HashMap`, a macro that prints, or `std` as a whole, as through `use std::*`
+or under another name, and when the library uses a macro that detects features
+of the processor. So the library itself writes no output and reads no
+argument; only the message of a panic, which the panic handler of `std`
+writes, is not covered. The command also fails when a file could go unread,
+which is when a macro declares a file module, or a dependency with `std` has
+an `include!` or a `#[path]` attribute, and when the export differs from the
+file, which `cargo xtask interfaces --write` brings up to date. A test of xtask makes the
 same comparison in `cargo xtask check`, so a change of the code, of a
 dependency or of an entry of `guard/std-paths.txt` that changes the list
 changes the file in the same pull request.

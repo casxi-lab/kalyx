@@ -42,11 +42,11 @@
 //! threads; the names and paths that the guard step denies to the package,
 //! a name in a dependency wherever it stands; the macros of [`MACROS`]; in
 //! the library, the macros that detect features of the processor; and `std`
-//! as a whole, under another name, in a glob, re-exported or as a member of a
-//! module, since what is used through it cannot be seen. So does a dependency
-//! with `std` whose files the command may not all read: one with `include!`, a
-//! `#[path]` attribute or a file module declared in a macro. The guard step
-//! rejects these in the library.
+//! as a whole, in a glob, under another name or re-exported, since what is
+//! used through it cannot be seen. So does a package whose files the command
+//! may not all read: one with a file module declared in a macro, and a
+//! dependency with `include!` or a `#[path]` attribute, which the guard step
+//! rejects in the library.
 //!
 //! Code behind a feature that is off is read like the rest. A path that the
 //! allow list of the guard step permits is listed as the entry that permits
@@ -229,7 +229,7 @@ fn refuse(export: &Export, library: Option<&str>) -> Result<(), String> {
 }
 
 /// Whether no code outside the program may use `interface`. `std` alone is a
-/// glob, another name, a re-export or a member of a module of the package.
+/// glob, another name or a re-export of the whole library.
 fn denied(interface: &str) -> bool {
     let parts: Vec<&str> = interface.trim_end_matches('!').split("::").collect();
     parts[..] == ["std"]
@@ -609,32 +609,50 @@ impl Names {
             let declares =
                 word(before, "mod") || punct(before, '$') && word(at.checked_sub(2), "mod");
             if declares && punct(Some(at + 1), ';') {
-                self.unread("a module declared in a macro");
+                // The guard step allows it in the library, where a file that
+                // is not read could print.
+                (self.unread).get_or_insert("a module declared in a macro");
             }
             let module = at.checked_sub(3).and_then(|at| tokens.get(at));
-            let module = module.is_some_and(|token| MODULES.iter().any(|name| is(token, name)));
+            let module = ["crate", "self", "super"]
+                .iter()
+                .any(|name| module.is_some_and(|token| is(token, name)));
             if name == "std" && module && punct(before, ':') {
-                self.found.insert(name);
+                // The names that follow, up to a group, a glob or an end.
+                let mut path = name;
+                let mut next = at + 1;
+                while punct(Some(next), ':')
+                    && punct(Some(next + 1), ':')
+                    && let Some(TokenTree::Ident(name)) = tokens.get(next + 2)
+                {
+                    path = format!("{path}::{}", plain(name));
+                    next += 3;
+                }
+                self.found.insert(path);
             }
         }
     }
 }
 
-/// The names that lead from a path to a module of its own package.
-const MODULES: [&str; 3] = ["crate", "self", "super"];
-
-/// Whether the path `names` reaches `std` as a member of a module of its own
-/// package, which an `extern crate std` makes it.
-fn through_module(names: &[String]) -> bool {
-    let inner = (names.iter()).skip_while(|name| MODULES.contains(&name.as_str()));
-    MODULES.contains(&names[0].as_str()) && inner.take(1).any(|name| name == "std")
+/// The path of `std` that `names` reach as a member of a module of their own
+/// package, which an `extern crate std` makes it: `crate::std::fs` is
+/// `std::fs`.
+fn through_module(names: &[String]) -> Option<String> {
+    let inner = (names.iter())
+        .position(|name| !["crate", "self", "super"].contains(&name.as_str()))
+        .filter(|at| *at > 0)?;
+    (names[inner] == "std").then(|| names[inner..].join("::"))
 }
 
-/// Whether the tokens of an attribute set `path`, also in a `cfg_attr`.
+/// Whether the tokens of an attribute set `path`, also in a `cfg_attr`. The
+/// `path` of another attribute is its own.
 fn sets_path(tokens: TokenStream) -> bool {
     let tokens: Vec<TokenTree> = tokens.into_iter().collect();
     tokens.iter().enumerate().any(|(at, token)| match token {
-        TokenTree::Group(group) => sets_path(group.stream()),
+        TokenTree::Group(group) => {
+            let conditional = at > 0 && is(&tokens[at - 1], "cfg_attr");
+            conditional && sets_path(group.stream())
+        }
         _ => {
             let next = tokens.get(at + 1);
             is(token, "path")
@@ -659,9 +677,8 @@ impl<'ast> Visit<'ast> for Names {
             Item::Use(item) => {
                 let mut paths = Vec::new();
                 scan::use_paths(&mut Vec::new(), &item.tree, &mut paths);
-                if paths.iter().any(|(path, _)| through_module(path)) {
-                    self.found.insert("std".to_string());
-                }
+                let paths = paths.iter().filter_map(|(path, _)| through_module(path));
+                self.found.extend(paths);
             }
             Item::Verbatim(tokens) => self.tokens(tokens.clone()),
             _ => {}
@@ -729,9 +746,7 @@ impl<'ast> Visit<'ast> for Names {
         if let [_, .., last] = names.as_slice() {
             self.method(last);
         }
-        if through_module(&names) {
-            self.found.insert("std".to_string());
-        }
+        self.found.extend(through_module(&names));
         visit::visit_path(self, path);
     }
 
@@ -932,22 +947,22 @@ mod tests {
             (
                 "in-macro",
                 "macro_rules! m { () => { $crate::std::thread::yield_now() } }",
-                "`std`",
+                "`std::thread::yield_now`",
             ),
             (
                 "crate-use",
                 "extern crate std;\nuse crate::std::fs;",
-                "`std`",
+                "`std::fs`",
             ),
             (
                 "super-use",
                 "mod a { use super::{super::std::fs, b}; }",
-                "`std`",
+                "`std::fs`",
             ),
             (
                 "self-path",
                 "fn f() { self::std::thread::yield_now(); }",
-                "`std`",
+                "`std::thread::yield_now`",
             ),
         ] {
             let one = package(&at, case, &[("src/lib.rs", text)], &[]);
@@ -961,8 +976,8 @@ mod tests {
         }
     }
 
-    /// The guard step sees neither of these in the library, since no path
-    /// that starts with `std` names them.
+    /// The guard step sees none of these in the library: no path that starts
+    /// with `std` names the first two, and it allows the third.
     #[test]
     fn what_the_guard_step_does_not_see_fails_in_the_library() {
         let at = Scratch::new("interfaces-library");
@@ -970,6 +985,7 @@ mod tests {
         for (case, text, library, fails) in [
             ("macro", detects, true, true),
             ("dependency", detects, false, false),
+            ("module", "m! { mod a; }", true, true),
             (
                 "member",
                 "extern crate std;\nuse crate::std::fs;",
@@ -1016,17 +1032,18 @@ mod tests {
             let mut one = package(&at, case, &files, &[]);
             let problem = used(&one).expect_err(case);
             assert!(problem.contains(what), "{case}: {problem}");
-            // The guard step judges these in the library.
+            // The guard step rejects all but a module of a macro in the library.
             one.library = true;
-            assert!(
-                !used(&one).is_err_and(|problem| problem.contains(what)),
-                "{case}"
-            );
+            let fails = used(&one).is_err_and(|problem| problem.contains(what));
+            assert_eq!(fails, what == "declared in a macro", "{case}");
         }
-        // A name that macros and attributes hold for something else.
-        let other = "fn f(path: u8) { assert!(path == 1); m!(path = 2); }\n#[cfg(feature = \"path\")]\nfn g() {}\n";
+        // `path` can stand for something else, a path can have no name, and
+        // `std` can be reached through a module by a path that says what for.
+        let other = "extern crate std;\nuse ::*;\nuse crate::std::fmt;\n\
+                     fn f(path: u8) { assert!(path == 1); m!(path = 2); }\n\
+                     #[cfg_attr(feature = \"path\", other(path = a::b))]\nfn g() {}\n";
         let other = package(&at, "other", &[("src/lib.rs", other)], &[]);
-        assert_eq!(used(&other), Ok(BTreeSet::new()));
+        assert_eq!(used(&other), Ok(set(&["std::fmt"])));
         let test = "#[cfg(test)]\nmod t { include!(\"a.rs\"); }\n";
         let test = package(&at, "test", &[("src/lib.rs", test)], &[]);
         assert_eq!(used(&test), Ok(BTreeSet::new()));
