@@ -258,10 +258,11 @@ Argument mode has no line, and its diagnostics have no span.
 - **Three-entry byte-identical `serialize` output lines.** The library entry,
   one-shot CLI (argument mode and line mode), and standalone REPL write stdout
   result lines exclusively through `kalyx::command::serialize`. For a request
-  that uses no session, all three entry points emit byte-identical output lines
-  for the same `(Request, Context)`, versions included (`value`, `state`, `error`,
-  `answer` including field 9 for `real-ball`/`complex-ball`, and `error-at`),
-  unless its outcome depends on
+  that uses no session, all three entry points, the REPL in a session that holds
+  no binding and no assumption, emit byte-identical output lines for the same
+  `(Request, Context)`, versions included (`value`, `state`, `error`, `answer`
+  including field 9 for `real-ball`/`complex-ball`, and `error-at`), unless its
+  outcome depends on
   [`max_work`, the deadline or a cancellation](../repl/contract.md#testing-obligations).
   The one-shot CLI is [stateless](#invocation-forms), so the lines of a request
   that uses a session, `committed` including field 10 among them, are

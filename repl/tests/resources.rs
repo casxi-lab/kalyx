@@ -433,7 +433,8 @@ fn line(random: &mut Random) -> String {
             let work = random.below(150);
             return format!("--work {work} col-concat [{second}]; right=[{first}, {first}]");
         }
-        // One iteration is not enough, so the request ends in a state.
+        // One iteration is not enough, so a request with a number ends in a state,
+        // and one with an `a` that has no number ends with an error.
         23 => {
             let number = ["1", "2", "1/3", "a"][random.below(4)];
             let precision = "bits: 32\\; rounding: nearest\\; abs: 1/10000000\\; rel: 0\\; \

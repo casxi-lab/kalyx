@@ -391,11 +391,16 @@ test suites and the repository checks must cover:
    `answer` with and without trailing decimal fields, `state`, `error` and
    `error-at` lines. `tests/cli.rs` holds the library and both modes of the CLI to
    the lines written in `tests/requests/`, and `repl/tests/entries.rs` holds the
-   library and the REPL to the same lines. Two things are compared between a
+   library and the REPL to the same lines. Three things are compared between a
    `Session` of the library and the REPL alone:
    - Requests that use the session, with their `committed` lines: those of an
      operation that needs a session, and those that read its names, assumptions or
      functions. The one-shot CLI has no session.
+   - Requests in a session that holds a binding or an assumption, also those that
+     read none of them: what a session holds
+     [counts against](../session/contract.md#unified-storage-pool-and-dependency-closure-boundary)
+     `max_nodes` and `max_storage_bytes` of every request, so a request can exceed
+     them there and not without a session.
    - Requests whose outcome depends on `max_work`, the deadline or a cancellation.
      `Session::execute` charges one unit for the
      [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
