@@ -698,10 +698,11 @@ these four primitives is therefore a premise of the formal target
 Two proof targets may not cut the same function, since both would declare it at
 the root of Lean, which
 [rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)
-excludes. The two
+excludes. Three source files are therefore written so that a target can be cut
+at functions that no other target cuts. The first two belong to the
 [targets](#refinement-targets-for-directed-rounding-and-intervals) for directed
-rounding and for the intervals are therefore cut at functions that no other
-target cuts:
+rounding and for the intervals, the third to a target that is planned and not
+yet registered:
 
 - `src/binary64/directed.rs` reaches the primitives and `two_sum` only through
   six private functions: `nearest_add`, `nearest_mul`, `nearest_div`,
@@ -713,8 +714,15 @@ target cuts:
   missing span and its empty list of cause frames stay in the translated code.
   `binary64-interval` cuts `text` and the five directed helpers `add`, `sub`,
   `mul`, `div` and `sqrt`.
+- `src/binary64/double_double.rs` reaches the primitives, `two_sum` and
+  `two_product` only through five private functions: `nearest_add`,
+  `nearest_mul`, `nearest_fma`, `sum_and_error` and `product_and_error`. Each is
+  one call of the operation that it stands for, with the same operands in the
+  same order. It builds the text of its fault only in the private function
+  `text`, which is one call of `String::from`. The target planned for this file,
+  `binary64-double-double`, is to be cut at these six.
 
-That each of the seven private functions makes only the call stated is
+That each of the thirteen private functions makes only the call stated is
 established by review, not by a proof.
 
 ### Formal primitive assumptions and IEEE 754 fault coverage
