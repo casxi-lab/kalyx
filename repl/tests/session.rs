@@ -14,7 +14,7 @@ use std::io::{self, BufRead, ErrorKind, Read};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use common::{Ran, Script, Step, Watched, converse, polls, session};
+use common::{Ran, Random, Script, Step, Watched, cancelled_at, converse, polls, session};
 use kalyx::command::{OperationMeta, RolePresence, operation, operations};
 use kalyx::context::{Clock, MonotonicClock};
 use kalyx::{Limits, Request};
@@ -154,25 +154,6 @@ fn a_problem_that_the_fixture_does_not_show_has_its_place() {
     // A vertical tab is no white space of a line, so it is for the library.
     let ran = session("\u{b}eval 1\n");
     assert_eq!((ran.kinds(), ran.status), (vec!["error Syntax".into()], 1));
-}
-
-/// A sequence of numbers that is the same in every run.
-struct Random(u64);
-
-impl Random {
-    /// The next number, below `bound`.
-    fn below(&mut self, bound: usize) -> usize {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as usize % bound
-    }
-
-    /// A text of up to `most` of the pieces `from`.
-    fn text(&mut self, from: &[&str], most: usize) -> String {
-        let length = self.below(most + 1);
-        (0..length).map(|_| from[self.below(from.len())]).collect()
-    }
 }
 
 /// The pieces of the random texts: what the syntax gives a meaning, and other
@@ -554,38 +535,12 @@ fn the_prompt_comes_before_each_line_and_not_on_standard_output() {
     assert_eq!(err, "kalyx> ".repeat(4).as_bytes());
 }
 
-/// Runs `lines` in a session whose first request finds, at its poll `at`, that
-/// Ctrl-C has set the flag.
-fn cancelled_at(at: u64, lines: &str) -> Ran {
-    let interrupt = Interrupt::new();
-    let mut requests = 0;
-    let program = Program {
-        startup: Startup::default(),
-        interrupt: interrupt.clone(),
-        clock: || Box::new(MonotonicClock::new()),
-        probe: |probe| {
-            requests += 1;
-            let first = requests == 1;
-            let interrupt = interrupt.clone();
-            Box::new(Watched::new(probe, move |poll| {
-                if first && poll == at {
-                    interrupt.set();
-                }
-            }))
-        },
-        prompt: false,
-    };
-    let (mut out, mut err) = (Vec::new(), Vec::new());
-    let status = program.converse(&mut lines.as_bytes(), &mut out, &mut err);
-    Ran::new(status.into(), &out, &err)
-}
-
 #[test]
 fn a_cancellation_at_every_charge_leaves_the_session_whole() {
     let (ran, written) = polls(Some("a"), &Request::new("literal", "", "1/3"));
     assert!(ran > 1 && written > 1, "{ran} {written}");
     for at in 1..=ran + written + 1 {
-        let found = cancelled_at(at, "let a = 1/3\na\n");
+        let found = cancelled_at(1, at, "let a = 1/3\na\n");
         let (kinds, value, status) = if at <= ran {
             // The error names the operand that was being read, if there was one.
             let named = found.out[0].starts_with("error-at");
@@ -620,6 +575,6 @@ fn a_cancelled_error_line_falls_back_to_the_error() {
     assert_eq!(whole.status, 1);
     assert!(written > 1);
     for at in ran + 1..=ran + written {
-        assert_eq!(cancelled_at(at, "eval 1/0\neval 1\n"), whole, "{at}");
+        assert_eq!(cancelled_at(1, at, "eval 1/0\neval 1\n"), whole, "{at}");
     }
 }

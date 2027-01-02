@@ -18,9 +18,9 @@ one-shot CLI option syntax and `kalyx repl` subcommand dispatch to
 to [context](../context/contract.md), and user functions and program blocks to
 [user functions and programs](../program/contract.md).
 
-**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. Two
-[testing obligations](#testing-obligations) are planned for release 0.3 and not
-met yet; [current deviations](#current-deviations) names them.
+**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. One
+[testing obligation](#testing-obligations) is planned for release 0.3 and not
+met yet; [current deviations](#current-deviations) names it.
 
 ## Scope and external UI-host boundary
 
@@ -351,9 +351,10 @@ contract links that table rather than duplicating it. It reads the table so:
 ## Testing obligations
 
 The unit tests of `repl/src/options.rs`, `repl/tests/session.rs`,
-`repl/tests/program.rs`, `repl/tests/interrupt.rs`, `repl/tests/entries.rs`, the tests of
-`xtask/src/guard/repl.rs` and, for `kalyx repl` and the two other entries, those
-of `src/main.rs` and `tests/cli.rs` cover the items below, but for the parts marked planned. The
+`repl/tests/program.rs`, `repl/tests/interrupt.rs`, `repl/tests/entries.rs`,
+`repl/tests/resources.rs`, the tests of `xtask/src/guard/repl.rs` and, for
+`kalyx repl` and the two other entries, those of `src/main.rs` and
+`tests/cli.rs` cover the items below, but for the one marked planned. The
 test suites and the repository checks must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
@@ -369,17 +370,22 @@ test suites and the repository checks must cover:
    charge of a request, and a deadline that starts with each request on an
    injected clock. No test depends on when a signal arrives, and a test sends a
    signal only to a child of its own, by its process number.
+   `repl/tests/resources.rs` takes ten requests that read or change a session to
+   every charge and to both sides of their limits of work and storage, and
+   compares each run with the same requests on a `Session` of the library.
 3. **Interactive syntax and dispatch completeness.** `:get`, `:vars`, `:clear`,
    `:help` (matching `kalyx::command::operations()`), `:quit`, `:exit`, unknown
    `:meta` (exit `2`), top-level `let`, missing required operands on recognized
    commands (exit `2`), every case of `repl/tests/fixtures/lines.tsv` with its
    request or its place, and random requests written as a line and read back.
-   A completeness test, which fails if any dispatch-table operation
+   Top-level `let` vs program-local `let`: `tests/requests/sessions.rs` holds
+   sessions beside programs that bind the same names, and
+   `repl/tests/resources.rs` checks that a program with a `let` binds nothing in
+   the session. A completeness test, which fails if any dispatch-table operation
    lacks a REPL invocation form:
    `every_operation_can_be_written_in_the_session` in `repl/tests/entries.rs`
    runs a written line for each, and `an_operation_without_a_form_fails_the_check`
    takes each of them away.
-   Planned: top-level `let` vs program-local `let`.
 4. **Three-entry byte parity.** Byte-for-byte `serialize` equivalence across
    library, one-shot CLI, and REPL for representative requests, with `value`,
    `answer` with and without trailing decimal fields, `state`, `error` and
@@ -406,8 +412,8 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-- The [testing obligation](#testing-obligations) 5 and the planned part of 3 are
-  not met yet; they are planned for release 0.3.
+- The [testing obligation](#testing-obligations) 5 is not met yet; it is planned
+  for release 0.3.
 - CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
   is neither compiled nor tested, nor is the crate `repl/` there.
 

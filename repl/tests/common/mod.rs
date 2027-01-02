@@ -78,6 +78,32 @@ pub fn session(input: impl AsRef<[u8]>) -> Ran {
     converse(Startup::default(), &Interrupt::new(), input.as_ref())
 }
 
+/// Runs `lines` in a session whose request `request`, counted from 1, finds at
+/// its poll `at` that Ctrl-C has set the flag.
+pub fn cancelled_at(request: u32, at: u64, lines: &str) -> Ran {
+    let interrupt = Interrupt::new();
+    let mut requests = 0;
+    let program = Program {
+        startup: Startup::default(),
+        interrupt: interrupt.clone(),
+        clock: || Box::new(MonotonicClock::new()),
+        probe: |probe| {
+            requests += 1;
+            let this = requests == request;
+            let interrupt = interrupt.clone();
+            Box::new(Watched::new(probe, move |poll| {
+                if this && poll == at {
+                    interrupt.set();
+                }
+            }))
+        },
+        prompt: false,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = program.converse(&mut lines.as_bytes(), &mut out, &mut err);
+    Ran::new(status.into(), &out, &err)
+}
+
 /// What an input does at a read.
 pub enum Step {
     /// It gives these bytes.
@@ -327,6 +353,25 @@ pub fn library(requests: &[Request]) -> Vec<String> {
         String::from_utf8(line).unwrap().trim_end().to_string()
     });
     lines.collect()
+}
+
+/// A sequence of numbers that is the same in every run.
+pub struct Random(pub u64);
+
+impl Random {
+    /// The next number, below `bound`.
+    pub fn below(&mut self, bound: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % bound
+    }
+
+    /// A text of up to `most` of the pieces `from`.
+    pub fn text(&mut self, from: &[&str], most: usize) -> String {
+        let length = self.below(most + 1);
+        (0..length).map(|_| from[self.below(from.len())]).collect()
+    }
 }
 
 /// The longest that a test waits for a program, far more than it needs.
