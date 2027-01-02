@@ -3,7 +3,8 @@
 //!
 //! The command reads the non-test code of the library, from `src/lib.rs` on,
 //! and of every package that it needs outside tests and build scripts, as
-//! `cargo metadata` resolves them. The program `src/main.rs` and the
+//! `cargo metadata` resolves them; a procedural macro and what only it needs
+//! run in the compiler and are left out. The program `src/main.rs` and the
 //! interactive session are not part of the library and are not read.
 //!
 //! # Packages without `std`
@@ -32,19 +33,20 @@
 //!   `f64::name` stands for the method of `f32` as well. In the library they
 //!   are not looked for by name, since its exact types have methods of these
 //!   names: Clippy's `disallowed-methods` rejects those of `f64` by type,
-//!   all but `sqrt`, which the guard step reads in
-//!   `src/binary64/primitive.rs`.
+//!   but for `abs_sub`, which the guard step rejects, and `sqrt`, which it
+//!   reads in `src/binary64/primitive.rs`.
 //!
 //! An interface that neither the library nor a dependency may use fails the
 //! command, also with `--write` ([`denied`]): the modules of `std` in
 //! [`DENIED`], which reach the process, its streams, files, the network and
 //! threads; the names and paths that the guard step denies to the package,
-//! a name in a dependency wherever it stands; the macros of [`MACROS`]; and
-//! `std` as a whole, under another name, in a glob or re-exported, since what
-//! is used through it cannot be seen. So does a dependency with `std` whose
-//! files the command may not all read: one with `include!`, a `#[path]`
-//! attribute or a file module declared in a macro. The guard step rejects
-//! these in the library.
+//! a name in a dependency wherever it stands; the macros of [`MACROS`]; in
+//! the library, the macros that detect features of the processor; and `std`
+//! as a whole, under another name, in a glob, re-exported or as a member of a
+//! module, since what is used through it cannot be seen. So does a dependency
+//! with `std` whose files the command may not all read: one with `include!`, a
+//! `#[path]` attribute or a file module declared in a macro. The guard step
+//! rejects these in the library.
 //!
 //! Code behind a feature that is off is read like the rest. A path that the
 //! allow list of the guard step permits is listed as the entry that permits
@@ -91,7 +93,7 @@ const HEAD: &str = "\
 # for the code of the library, that covers what the packages use. The entry
 # can be wider than the use.
 # `unlisted <interface> <packages>`: an interface that only dependencies use
-# and that the allow list does not hold, which is no error.
+# and that the allow list, which does not bind them, does not hold.
 #
 # `f64::<name>` stands for the method of `f32` as well. In a dependency it is
 # found by its name, so a method of another type with that name counts too.
@@ -204,36 +206,34 @@ fn run(root: &Path, write: bool) -> Result<String, String> {
 }
 
 /// Fails when `export` holds an interface that no code outside the program
-/// may use.
-fn refuse(export: &Export) -> Result<(), String> {
-    let denied: Vec<String> = (export.interfaces.iter())
-        .filter(|(interface, _)| denied(interface))
+/// may use, or that the library `library` may not use.
+fn refuse(export: &Export, library: Option<&str>) -> Result<(), String> {
+    let refused: Vec<String> = (export.interfaces.iter())
+        .filter(|(interface, users)| {
+            // No path names these macros, so the guard step does not see them.
+            let detects =
+                interface.ends_with('!') && library.is_some_and(|library| users.contains(library));
+            denied(interface) || detects
+        })
         .map(|(interface, users)| {
             let users: Vec<&str> = users.iter().map(String::as_str).collect();
-            format!(
-                "`{interface}` may not be used, but is in {}",
-                users.join(", ")
-            )
+            let users = users.join(", ");
+            format!("`{interface}` may not be used, but is in {users}")
         })
         .collect();
-    if denied.is_empty() {
+    if refused.is_empty() {
         Ok(())
     } else {
-        Err(denied.join("\n"))
+        Err(refused.join("\n"))
     }
 }
 
 /// Whether no code outside the program may use `interface`. `std` alone is a
-/// glob, another name or a re-export of the whole library.
+/// glob, another name, a re-export or a member of a module of the package.
 fn denied(interface: &str) -> bool {
-    let path = interface.trim_end_matches('!');
-    let parts: Vec<&str> = path.split("::").collect();
-    let guarded = guard::DENIED_STD.map(str::to_string);
-    path == "std"
-        || parts
-            .iter()
-            .any(|part| MACROS.contains(part) || named(part))
-        || guard::std_allows(&guarded, path)
+    let parts: Vec<&str> = interface.trim_end_matches('!').split("::").collect();
+    parts[..] == ["std"]
+        || (parts.iter()).any(|part| MACROS.contains(part) || named(part))
         || matches!(parts[..], ["std", module, ..] if DENIED.contains(&module))
 }
 
@@ -359,7 +359,8 @@ fn export(packages: &BTreeMap<String, Package>) -> Result<Export, String> {
             users.insert(package.name.clone());
         }
     }
-    refuse(&export)?;
+    let library = packages.values().find(|package| package.library);
+    refuse(&export, library.map(|package| package.name.as_str()))?;
     Ok(export)
 }
 
@@ -574,8 +575,8 @@ impl Names {
         }
     }
 
-    /// Reads the tokens of a macro or an attribute: `name!`, `.name`,
-    /// `::name`, `$crate::std`, `#[path = ...]` and `mod name;`.
+    /// Reads the tokens of a macro: `name!`, `.name`, `::name`,
+    /// `$crate::std`, `#[path = ...]`, `mod name;` and `mod $name;`.
     fn tokens(&mut self, tokens: TokenStream) {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
         let punct = |at: Option<usize>, c: char| {
@@ -589,6 +590,9 @@ impl Names {
         for (at, token) in tokens.iter().enumerate() {
             let name = match token {
                 TokenTree::Group(group) => {
+                    if scan::is_attribute(&tokens, at) && sets_path(group.stream()) {
+                        self.unread("a `#[path]` attribute");
+                    }
                     self.tokens(group.stream());
                     continue;
                 }
@@ -602,15 +606,41 @@ impl Names {
             } else if punct(before, '.') || punct(before, ':') {
                 self.method(&name);
             }
-            if name == "std" && word(at.checked_sub(3), "crate") && punct(before, ':') {
-                self.found.insert(name);
-            } else if name == "path" && punct(Some(at + 1), '=') && before.is_none() {
-                self.unread("a `#[path]` attribute");
-            } else if word(before, "mod") && punct(Some(at + 1), ';') {
+            let declares =
+                word(before, "mod") || punct(before, '$') && word(at.checked_sub(2), "mod");
+            if declares && punct(Some(at + 1), ';') {
                 self.unread("a module declared in a macro");
+            }
+            let module = at.checked_sub(3).and_then(|at| tokens.get(at));
+            let module = module.is_some_and(|token| MODULES.iter().any(|name| is(token, name)));
+            if name == "std" && module && punct(before, ':') {
+                self.found.insert(name);
             }
         }
     }
+}
+
+/// The names that lead from a path to a module of its own package.
+const MODULES: [&str; 3] = ["crate", "self", "super"];
+
+/// Whether the path `names` reaches `std` as a member of a module of its own
+/// package, which an `extern crate std` makes it.
+fn through_module(names: &[String]) -> bool {
+    let inner = (names.iter()).skip_while(|name| MODULES.contains(&name.as_str()));
+    MODULES.contains(&names[0].as_str()) && inner.take(1).any(|name| name == "std")
+}
+
+/// Whether the tokens of an attribute set `path`, also in a `cfg_attr`.
+fn sets_path(tokens: TokenStream) -> bool {
+    let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+    tokens.iter().enumerate().any(|(at, token)| match token {
+        TokenTree::Group(group) => sets_path(group.stream()),
+        _ => {
+            let next = tokens.get(at + 1);
+            is(token, "path")
+                && matches!(next, Some(TokenTree::Punct(next)) if next.as_char() == '=')
+        }
+    })
 }
 
 impl<'ast> Visit<'ast> for Names {
@@ -619,12 +649,19 @@ impl<'ast> Visit<'ast> for Names {
             return;
         }
         match item {
-            // Every module of the package then reaches `std` by this path.
+            // Another package then reaches `std` through this one.
             Item::ExternCrate(krate)
                 if plain(&krate.ident) == "std"
                     && !matches!(krate.vis, syn::Visibility::Inherited) =>
             {
                 self.found.insert("std".to_string());
+            }
+            Item::Use(item) => {
+                let mut paths = Vec::new();
+                scan::use_paths(&mut Vec::new(), &item.tree, &mut paths);
+                if paths.iter().any(|(path, _)| through_module(path)) {
+                    self.found.insert("std".to_string());
+                }
             }
             Item::Verbatim(tokens) => self.tokens(tokens.clone()),
             _ => {}
@@ -637,17 +674,11 @@ impl<'ast> Visit<'ast> for Names {
     }
 
     fn visit_attribute(&mut self, attr: &'ast Attribute) {
-        if attr.path().is_ident("path") {
-            self.unread("a `#[path]` attribute");
-        }
-        if attr.path().is_ident("cfg_attr")
-            && let Ok(members) =
-                attr.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
-            && members
-                .iter()
-                .skip(1)
-                .any(|member| member.path().is_ident("path"))
-        {
+        let moves = match &attr.meta {
+            Meta::List(list) => attr.path().is_ident("cfg_attr") && sets_path(list.tokens.clone()),
+            _ => attr.path().is_ident("path"),
+        };
+        if moves {
             self.unread("a `#[path]` attribute");
         }
         visit::visit_attribute(self, attr);
@@ -692,10 +723,14 @@ impl<'ast> Visit<'ast> for Names {
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
-        if path.segments.len() > 1
-            && let Some(last) = path.segments.last()
-        {
-            self.method(&plain(&last.ident));
+        let names: Vec<String> = (path.segments.iter())
+            .map(|segment| plain(&segment.ident))
+            .collect();
+        if let [_, .., last] = names.as_slice() {
+            self.method(last);
+        }
+        if through_module(&names) {
+            self.found.insert("std".to_string());
         }
         visit::visit_path(self, path);
     }
@@ -833,6 +868,13 @@ mod tests {
         ] {
             assert!(denied(interface), "{interface}");
         }
+        for path in guard::DENIED_STD {
+            assert!(denied(path), "{path}");
+            // In a dependency, the last name is denied by itself too, but for
+            // `thread`, which other items are called.
+            let last = path.rsplit("::").next().expect("a name");
+            assert_eq!(named(last), last != "thread", "{path}");
+        }
         for interface in [
             "std::fmt::Write",
             "std::collections::BTreeMap",
@@ -892,6 +934,21 @@ mod tests {
                 "macro_rules! m { () => { $crate::std::thread::yield_now() } }",
                 "`std`",
             ),
+            (
+                "crate-use",
+                "extern crate std;\nuse crate::std::fs;",
+                "`std`",
+            ),
+            (
+                "super-use",
+                "mod a { use super::{super::std::fs, b}; }",
+                "`std`",
+            ),
+            (
+                "self-path",
+                "fn f() { self::std::thread::yield_now(); }",
+                "`std`",
+            ),
         ] {
             let one = package(&at, case, &[("src/lib.rs", text)], &[]);
             let by_id = BTreeMap::from([(case.to_string(), one)]);
@@ -901,6 +958,29 @@ mod tests {
                 problem.contains(&format!("is in {case}")),
                 "{case}: {problem}"
             );
+        }
+    }
+
+    /// The guard step sees neither of these in the library, since no path
+    /// that starts with `std` names them.
+    #[test]
+    fn what_the_guard_step_does_not_see_fails_in_the_library() {
+        let at = Scratch::new("interfaces-library");
+        let detects = "fn f() -> bool { is_x86_feature_detected!(\"fma\") }";
+        for (case, text, library, fails) in [
+            ("macro", detects, true, true),
+            ("dependency", detects, false, false),
+            (
+                "member",
+                "extern crate std;\nuse crate::std::fs;",
+                true,
+                true,
+            ),
+        ] {
+            let mut one = package(&at, case, &[("src/lib.rs", text)], &[]);
+            one.library = library;
+            let by_id = BTreeMap::from([(case.to_string(), one)]);
+            assert_eq!(export(&by_id).is_err(), fails, "{case}");
         }
     }
 
@@ -926,6 +1006,11 @@ mod tests {
                 "m! { if #[cfg(unix)] { mod a; } }",
                 "declared in a macro",
             ),
+            (
+                "macro-name",
+                "macro_rules! mods { ($($m:ident)*) => { $(mod $m;)* } }\nmods! { a }",
+                "declared in a macro",
+            ),
         ] {
             let files = [("src/lib.rs", text), ("src/a.rs", "use std::fs;\n")];
             let mut one = package(&at, case, &files, &[]);
@@ -938,6 +1023,10 @@ mod tests {
                 "{case}"
             );
         }
+        // A name that macros and attributes hold for something else.
+        let other = "fn f(path: u8) { assert!(path == 1); m!(path = 2); }\n#[cfg(feature = \"path\")]\nfn g() {}\n";
+        let other = package(&at, "other", &[("src/lib.rs", other)], &[]);
+        assert_eq!(used(&other), Ok(BTreeSet::new()));
         let test = "#[cfg(test)]\nmod t { include!(\"a.rs\"); }\n";
         let test = package(&at, "test", &[("src/lib.rs", test)], &[]);
         assert_eq!(used(&test), Ok(BTreeSet::new()));

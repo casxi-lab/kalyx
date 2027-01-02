@@ -310,7 +310,7 @@ pub fn outside_sources(text: &str) -> Result<Vec<Finding>, Finding> {
 
 /// Whether the token at `at` is the bracketed part of an attribute, `#[...]`
 /// or `#![...]`.
-fn is_attribute(tokens: &[TokenTree], at: usize) -> bool {
+pub fn is_attribute(tokens: &[TokenTree], at: usize) -> bool {
     let punct = |at: Option<usize>, c: char| {
         at.is_some_and(
             |at| matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == c),
@@ -485,7 +485,7 @@ fn segments(path: &Path) -> (Vec<String>, usize) {
 
 /// The paths that a `use` tree names, each with the line of its last
 /// segment. A glob names the path of its parent module.
-fn use_paths(prefix: &mut Vec<String>, tree: &UseTree, out: &mut Vec<(Vec<String>, usize)>) {
+pub fn use_paths(prefix: &mut Vec<String>, tree: &UseTree, out: &mut Vec<(Vec<String>, usize)>) {
     match tree {
         UseTree::Path(path) => {
             prefix.push(plain(&path.ident));

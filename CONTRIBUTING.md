@@ -390,27 +390,29 @@ the list takes for granted. Of the `std` paths listed today, only
 
 The command reads the non-test code of the library from `src/lib.rs` on,
 without the program `src/main.rs` and the interactive session, and of every
-package that `cargo metadata` resolves for it outside tests and build scripts,
-on any target. A package is listed as `core` when it is `#![no_std]`, its
-features compile no `extern crate std`, and it needs no package that loads
-`std`. The compiler then loads no `std` for it, and it has no interface in the
-list. For every other package, the list holds the paths of `std`, each as the
-entry of `guard/std-paths.txt` that permits it or, where none does, as
-written, and the methods of `f64` and `f32` that only `std` has. In a
-dependency these are found by name, also where they belong to another type or
-where no call from the library reaches them; the
+package that `cargo metadata` resolves for it outside tests, build scripts and
+procedural macros, on any target. A package is listed as `core` when it is
+`#![no_std]`, its features compile no `extern crate std`, and it needs no
+package that loads `std`. The compiler then loads no `std` for it, and it has
+no interface in the list. For every other package, the list holds the paths of
+`std`, each as the entry of `guard/std-paths.txt` that permits it or, where
+none does, as written, the macros that detect features of the processor, and
+the methods of `f64` and `f32` that only `std` has. In a dependency the
+methods are found by name, also where they belong to another type or where no
+call from the library reaches them; the
 [session contract](docs/components/session/contract.md#current-deviations)
 states which functions of the platform math library the program does call.
 
 The command fails when the library or a dependency uses a path below
 `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
 `std::thread`, one of the names and paths that the guard denies, such as
-`HashMap`, a macro that prints, or all of `std` at once, as through a glob. So
-the library itself writes no output and reads no argument; only the message of
-a panic, which the panic handler of `std` writes, is not covered. The command
-also fails when a dependency with `std` has an `include!`, a `#[path]`
-attribute or a file module declared in a macro, since a file could then go
-unread, and when the export differs from the file, which
+`HashMap`, a macro that prints, or `std` in a way that hides what is used, as
+through a glob or `crate::std`, and when the library detects features of the
+processor. So the library itself writes no output and reads no argument; only
+the message of a panic, which the panic handler of `std` writes, is not
+covered. The command also fails when a dependency with `std` has an
+`include!`, a `#[path]` attribute or a file module declared in a macro, since
+a file could then go unread, and when the export differs from the file, which
 `cargo xtask interfaces --write` brings up to date. A test of xtask makes the
 same comparison in `cargo xtask check`, so a change of the code, of a
 dependency or of an entry of `guard/std-paths.txt` that changes the list

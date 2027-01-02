@@ -19,7 +19,7 @@
 # for the code of the library, that covers what the packages use. The entry
 # can be wider than the use.
 # `unlisted <interface> <packages>`: an interface that only dependencies use
-# and that the allow list does not hold, which is no error.
+# and that the allow list, which does not bind them, does not hold.
 #
 # `f64::<name>` stands for the method of `f32` as well. In a dependency it is
 # found by its name, so a method of another type with that name counts too.
