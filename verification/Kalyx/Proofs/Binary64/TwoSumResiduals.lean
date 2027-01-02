@@ -36,8 +36,9 @@ private theorem sterbenz_ordered (F : Format) {x y : Real} (hx : F.repr x) (hy :
     linarith
 
 /-- Sterbenz: the difference of two values within a factor of two of each other is
-representable. The bounds make both values nonnegative. -/
-private theorem sterbenz (F : Format) {x y : Real} (hx : F.repr x) (hy : F.repr y)
+representable. The bounds make both values nonnegative. The double-double error bounds
+use it where the high parts cancel. -/
+public theorem sterbenz (F : Format) {x y : Real} (hx : F.repr x) (hy : F.repr y)
     (h1 : x <= 2 * y) (h2 : y <= 2 * x) : F.repr (y - x) := by
   rcases le_total x y with h | h
   . exact sterbenz_ordered F hx hy (by linarith) h h2
@@ -107,8 +108,9 @@ public theorem residual_mem (F : Format) {x y : Real} (hx : F.repr x) (hy : F.re
 /-! ## The rounded sum less an operand -/
 
 /-- Half a representable value is representable, or the value lies on the lowest
-grid, which contains the sums that do not exceed it. -/
-private theorem half_mem_or_add_mem (F : Format) {x y : Real} (hx : F.repr x)
+grid, which contains the sums that do not exceed it. The double-double error bounds use
+it where the low parts cancel the high ones. -/
+public theorem half_mem_or_add_mem (F : Format) {x y : Real} (hx : F.repr x)
     (hy : F.repr y) (h : |x + y| <= |x|) : F.repr (x / 2) \/ F.repr (x + y) := by
   obtain ⟨m, e, hm, he1, he2, hxe⟩ := (mem_repr_iff F).1 hx
   by_cases he : F.qmin < e
