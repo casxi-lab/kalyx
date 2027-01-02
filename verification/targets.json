@@ -3237,7 +3237,7 @@
       "budget": 1800,
       "module": "Binary64Directed",
       "feature": null,
-      "description": "The bit operations and neighbours of the binary64 path that directed rounding and the intervals use (src/binary64.rs: sign_bit, is_nan, is_infinite, is_finite, is_zero, negate, less, next_up and next_down) and the directed helpers (src/binary64/directed.rs: overflow, residuals, add, sub, mul, div and sqrt). The statements say that the first nine, overflow and residuals return the result of the functions on patterns of Kalyx.Spec.Binary64 for every pattern, to the bit and without a hypothesis. They say that the five helpers add, sub, mul, div and sqrt return for every operand and that their two results decode to those of Primitives.directedAdd, directedSub, directedMul, directedDiv and directedSqrt, also in the corner where the error of TwoSum is not finite; DirectedCodeRoundings says which roundings of the exact result they are, a zero divisor, the square root of -0, a sum or a difference with an operand that is not finite, and that corner excepted, and that they enclose an exact sum or difference in the corner too. The theorems about the five helpers take as hypotheses that a provider of the six primitives meets Primitives.Refines and, on the private functions that the helper reaches and that the extraction leaves without a body, that they return and that their results decode to those of the provider: DeliversAdd on nearest_add, DeliversMul on nearest_mul, DeliversDiv on nearest_div, DeliversSqrt on nearest_sqrt and DeliversFma on nearest_fma; and DeliversTwoSum on sum_and_error, that it returns and that its two results decode to the TwoSum of its operands, which TwoSumRefines, proved in the target binary64-eft, states of two_sum under Primitives.Refines and the hypotheses of that target on primitive::add and primitive::sub. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. add and sub take DeliversAdd and DeliversTwoSum, mul, div and sqrt take DeliversFma and the one of their own operation, the vectors of the five helpers in DirectedVectorWitnesses take those of their function, and DirectedCodeRoundings takes all six. DirectedPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. That each private function makes only the one call that it stands for is established by review. No statement speaks of the bits of a NaN that one of them returns. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding and intervals) states each hypothesis. All 19 statements are proved, seven of them under the hypotheses above. That the functions of Rust meet the hypotheses is not proved. Each source mutant is rejected by the theorem that it names.",
+      "description": "The bit operations and neighbours of the binary64 path that directed rounding and the intervals use (src/binary64.rs: sign_bit, is_nan, is_infinite, is_finite, is_zero, negate, less, next_up and next_down) and the directed helpers (src/binary64/directed.rs: overflow, residuals, add, sub, mul, div and sqrt). The statements say that the first nine, overflow and residuals return the result of the functions on patterns of Kalyx.Spec.Binary64 for every pattern, to the bit and without a hypothesis. They say that the five helpers add, sub, mul, div and sqrt return for every operand and that their two results decode to those of Primitives.directedAdd, directedSub, directedMul, directedDiv and directedSqrt, also in the corner where the error of TwoSum is not finite; DirectedCodeRoundings says which roundings of the exact result they are, a zero divisor, the square root of -0, a sum or a difference with an operand that is not finite, and that corner excepted, and that they enclose an exact sum or difference in the corner too. The theorems about the five helpers take as hypotheses that a provider of the six primitives meets Primitives.Refines and, on the private functions that the helper reaches and that the extraction leaves without a body, that they return and that their results decode to those of the provider: DeliversAdd on nearest_add, DeliversMul on nearest_mul, DeliversDiv on nearest_div, DeliversSqrt on nearest_sqrt and DeliversFma on nearest_fma; and DeliversTwoSum on sum_and_error, that it returns and that its two results decode to the TwoSum of its operands, which TwoSumRefines, proved in the target binary64-eft, states of two_sum under Primitives.Refines and the hypotheses of that target on primitive::add and primitive::sub. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. add and sub take DeliversAdd and DeliversTwoSum, mul, div and sqrt take DeliversFma and the one of their own operation, the vectors of the five helpers in DirectedVectorWitnesses take those of their function, and DirectedCodeRoundings takes all six. DirectedPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. That each private function makes only the one call that it stands for is established by review. No statement speaks of the bits of a NaN that one of them returns. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding, intervals and double-double arithmetic) states each hypothesis. All 19 statements are proved, seven of them under the hypotheses above. That the functions of Rust meet the hypotheses is not proved. Each source mutant is rejected by the theorem that it names.",
       "start_from": [
         "crate::binary64::sign_bit",
         "crate::binary64::is_nan",
@@ -3658,7 +3658,7 @@
       "budget": 1800,
       "module": "Binary64Interval",
       "feature": null,
-      "description": "The intervals of the binary64 path (src/binary64/interval.rs): positive_zero, minimum, maximum and product, and new, endpoints, lower, upper, is_zero, negate, add, subtract, multiply, reciprocal, divide and sqrt of Binary64Interval. The refinement statement of each function speaks of every pattern and of every stored pair of endpoints, valid or not. The statements say that positive_zero, minimum, maximum, endpoints, lower, upper, is_zero and negate return the result of the functions on patterns of Kalyx.Spec.Binary64, to the bit and without a hypothesis, and so do the seven bit functions that the code uses (sign_bit, is_nan, is_infinite, is_zero, negate, less and equal of src/binary64.rs), which this target translates on its own. new returns the interval of newInterval, to the bit, or a fault of its kind. product, add, subtract and multiply return, and their two endpoints decode to those of Primitives.endpointProduct, intervalAdd, intervalSub and intervalMul; reciprocal, divide and sqrt give a value, no decision or a fault where Primitives.intervalRecip, intervalDiv and intervalSqrt do, with endpoints that decode to the same data. A fault has no span and no cause frame, which follows from the translated Error::new; its message is not stated. The theorems about product, add, subtract, multiply, reciprocal, divide and sqrt take as hypotheses, on the functions that the extraction leaves without a body, DeliversAdd on directed::add, DeliversSub on directed::sub, DeliversMul on directed::mul, DeliversDiv on directed::div and DeliversSqrt on directed::sqrt, each theorem that of the function that it reaches: that it returns and that its two results decode to those of the provider. These are the conclusions that AddRefines, SubRefines, MulRefines, DivRefines and SqrtRefines of the target binary64-directed state for the same provider; they are proved there, under Primitives.Refines and the hypotheses of that target. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. The theorems about new, reciprocal, divide and sqrt take TextReturns on text: that it returns, and not what it returns; that text makes only the one call that it stands for is established by review. IntervalCodeInclusion states of the code, for valid operands, that the results enclose the exact ones, and IntervalCodeEndpoints that their endpoints are the directed roundings of the exact ones, an endpoint of a sum or a difference in the corner where the error of TwoSum is not finite excepted; both take all six hypotheses. They, and the vectors of the seven operations whose theorems take one of the first five, also take Primitives.Refines, which the refinement statements do not. IntervalPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding and intervals) states each hypothesis. All 27 statements are proved, eleven of them under the hypotheses above. That the functions of Rust meet the hypotheses is not proved here. Each source mutant is rejected by the theorem that it names.",
+      "description": "The intervals of the binary64 path (src/binary64/interval.rs): positive_zero, minimum, maximum and product, and new, endpoints, lower, upper, is_zero, negate, add, subtract, multiply, reciprocal, divide and sqrt of Binary64Interval. The refinement statement of each function speaks of every pattern and of every stored pair of endpoints, valid or not. The statements say that positive_zero, minimum, maximum, endpoints, lower, upper, is_zero and negate return the result of the functions on patterns of Kalyx.Spec.Binary64, to the bit and without a hypothesis, and so do the seven bit functions that the code uses (sign_bit, is_nan, is_infinite, is_zero, negate, less and equal of src/binary64.rs), which this target translates on its own. new returns the interval of newInterval, to the bit, or a fault of its kind. product, add, subtract and multiply return, and their two endpoints decode to those of Primitives.endpointProduct, intervalAdd, intervalSub and intervalMul; reciprocal, divide and sqrt give a value, no decision or a fault where Primitives.intervalRecip, intervalDiv and intervalSqrt do, with endpoints that decode to the same data. A fault has no span and no cause frame, which follows from the translated Error::new; its message is not stated. The theorems about product, add, subtract, multiply, reciprocal, divide and sqrt take as hypotheses, on the functions that the extraction leaves without a body, DeliversAdd on directed::add, DeliversSub on directed::sub, DeliversMul on directed::mul, DeliversDiv on directed::div and DeliversSqrt on directed::sqrt, each theorem that of the function that it reaches: that it returns and that its two results decode to those of the provider. These are the conclusions that AddRefines, SubRefines, MulRefines, DivRefines and SqrtRefines of the target binary64-directed state for the same provider; they are proved there, under Primitives.Refines and the hypotheses of that target. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. The theorems about new, reciprocal, divide and sqrt take TextReturns on text: that it returns, and not what it returns; that text makes only the one call that it stands for is established by review. IntervalCodeInclusion states of the code, for valid operands, that the results enclose the exact ones, and IntervalCodeEndpoints that their endpoints are the directed roundings of the exact ones, an endpoint of a sum or a difference in the corner where the error of TwoSum is not finite excepted; both take all six hypotheses. They, and the vectors of the seven operations whose theorems take one of the first five, also take Primitives.Refines, which the refinement statements do not. IntervalPremisesSatisfiable states that the hypotheses can be met together, not that the functions of Rust meet them. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding, intervals and double-double arithmetic) states each hypothesis. All 27 statements are proved, eleven of them under the hypotheses above. That the functions of Rust meet the hypotheses is not proved here. Each source mutant is rejected by the theorem that it names.",
       "start_from": [
         "crate::binary64::interval::positive_zero",
         "crate::binary64::interval::minimum",
@@ -4170,6 +4170,475 @@
           "replace": "directed::sqrt(self.upper).0,",
           "fails": [
             "Kalyx.Proofs.Binary64Interval.Outcomes.intervalSqrtRefines"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "binary64-double-double",
+      "state": "planned",
+      "budget": 1800,
+      "module": "Binary64DoubleDouble",
+      "feature": null,
+      "description": "The double-double numbers of the binary64 path (src/binary64/double_double.rs): finite, normalize and nonfinite_input, and from_binary64, from_parts, high, low, negate, add, subtract and multiply of DoubleDouble. The refinement statement of each function speaks of every pattern and of every stored pair of parts, also of a pair that no constructor gives, and compares all bits of the results. The statements say that finite and negate return the result of finiteBits and ddNegate of Kalyx.Spec.Binary64 and that high and low return the stored part, without a hypothesis, and that the three bit functions that the code uses (is_finite, is_zero and negate of src/binary64.rs), which this target translates on its own, return isFiniteBits, isZeroBits and negateBits, without one either. normalize, add, subtract and multiply return what Primitives.ddNormalize, ddAdd, ddSub and ddMul give, None included. from_binary64 and from_parts return what ddFromBinary64 and Primitives.ddFromParts give: a number, None where from_parts has no number, or a fault of the kind OutsideDomain, which nonfinite_input builds. A fault has no span and no cause frame, which follows from the translated Error::new; its message is not stated. Five statements say what the results are good for. DoubleDoubleCodeNormalized (the obligation dd-normalized) says that every number that the two constructors and the three operations give, on any parts, satisfies the invariant of a stored number, and that negate keeps the invariant. DoubleDoubleCodeConstruction says that from_binary64 and from_parts keep the exact value of finite parts, and when from_parts gives None. DoubleDoubleCodeAddBound, DoubleDoubleCodeSubBound and DoubleDoubleCodeMulBound say that on operands that satisfy the invariant add, subtract and multiply meet DDAddBound, DDSubBound and DDMulBound: the relative error is at most 3u^2 + 13u^3 for a sum or a difference and 4u^2 for a product that is zero or has a magnitude of at least 2^-916, with u = 2^-53, and there is a number whenever |a| + |b|, or |a b| for a product, is at most 2^1022. The code reaches the hardware, two_sum, two_product and String::from only through six private functions, which the extraction leaves without a body. What a theorem needs of them it takes as hypotheses: DeliversAdd on nearest_add, DeliversMul on nearest_mul and DeliversFma on nearest_fma, that the function returns for all operands and that its result decodes to that of the provider of the six primitives of which the statement speaks; DeliversTwoSum on sum_and_error and DeliversTwoProduct on product_and_error, that the function returns for all operands and that its two results decode to the TwoSum or the TwoProduct of the operands; and TextReturns on text, that it returns, and not what it returns. The theorem about normalize takes DeliversTwoSum, those about nonfinite_input and from_binary64 take TextReturns, that about from_parts takes both, those about add and subtract take DeliversAdd and DeliversTwoSum, and that about multiply takes the first five. DoubleDoubleCodeAddBound and DoubleDoubleCodeSubBound take those of add, DoubleDoubleCodeMulBound takes those of multiply, DoubleDoubleCodeConstruction takes DeliversTwoSum for its part about from_parts, DoubleDoubleCodeNormalized takes all six, and the vectors of a function in DoubleDoubleVectorWitnesses take those of the function. The theorems about normalize, from_parts, add, subtract and multiply, DoubleDoubleCodeNormalized, the three about the error bounds and the vectors of add, subtract and multiply also take Primitives.Refines for the provider of which they speak. DeliversTwoSum and DeliversTwoProduct are the conclusions of TwoSumRefines and TwoProductRefines, which the target binary64-eft proves of two_sum and two_product under Primitives.Refines and its hypotheses on the primitives, add and sub for the first, mul and fma for the second. So the hardware subtraction is assumed here too, although no hypothesis of this target names it. Each target translates the code on its own, so no theorem joins the two; review checks that the texts agree. That TwoSum and TwoProduct are exact is no hypothesis; TwoSumExactHolds and TwoProductExactHolds of Kalyx.Statements.Binary64, which are proved, state for every format when they are. DoubleDoublePremisesSatisfiable states that the hypotheses can be met together and that each of the six excludes some wrong function, not that the functions of Rust meet them. That each private function makes only the one call that it stands for is established by review. No statement speaks of the bits of a NaN that one of them returns. The contract (docs/components/binary64/contract.md, section Hypotheses of the targets for directed rounding, intervals and double-double arithmetic) states each hypothesis. Planned: the statements and source mutants are registered and their proofs are planned; no mutant has been run as a mutant of this target.",
+      "start_from": [
+        "crate::binary64::double_double::finite",
+        "crate::binary64::double_double::normalize",
+        "crate::binary64::double_double::nonfinite_input",
+        "crate::binary64::double_double::DoubleDouble::from_binary64",
+        "crate::binary64::double_double::DoubleDouble::from_parts",
+        "crate::binary64::double_double::DoubleDouble::high",
+        "crate::binary64::double_double::DoubleDouble::low",
+        "crate::binary64::double_double::DoubleDouble::negate",
+        "crate::binary64::double_double::DoubleDouble::add",
+        "crate::binary64::double_double::DoubleDouble::subtract",
+        "crate::binary64::double_double::DoubleDouble::multiply",
+        "crate::binary64::is_finite",
+        "crate::binary64::is_zero",
+        "crate::binary64::negate"
+      ],
+      "opaque": [
+        {
+          "pattern": "crate::binary64::double_double::nearest_add",
+          "source": "src/binary64/double_double.rs",
+          "reason": "The private function through which double_double.rs reaches the hardware addition; it is one call of primitive::add, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorems about add, subtract and multiply, DoubleDoubleCodeNormalized, the three theorems about the error bounds and the vectors of sums, differences and products take as the hypothesis Kalyx.Statements.Binary64DoubleDouble.DeliversAdd what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DoubleDoublePremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::double_double::nearest_mul",
+          "source": "src/binary64/double_double.rs",
+          "reason": "The private function through which double_double.rs reaches the hardware multiplication; it is one call of primitive::mul, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about multiply, DoubleDoubleCodeNormalized, DoubleDoubleCodeMulBound and the vectors of products take as the hypothesis Kalyx.Statements.Binary64DoubleDouble.DeliversMul what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DoubleDoublePremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::double_double::nearest_fma",
+          "source": "src/binary64/double_double.rs",
+          "reason": "The private function through which double_double.rs reaches the hardware fused multiply-add, a * b + c rounded once; it is one call of primitive::fma, which computes with f64, which Aeneas does not translate. The generated declaration has no body and no assumption is made about it in Lean: the theorem about multiply, DoubleDoubleCodeNormalized, DoubleDoubleCodeMulBound and the vectors of products take as the hypothesis Kalyx.Statements.Binary64DoubleDouble.DeliversFma what the contract (docs/components/binary64/contract.md, FP-R02, FP-R04 and FP-R05) states of the operation, and DoubleDoublePremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::double_double::sum_and_error",
+          "source": "src/binary64/double_double.rs",
+          "reason": "The private function through which double_double.rs reaches two_sum of src/binary64/error_free.rs; it is one call of it. The cut keeps two_sum out of this target, and with it the primitives add and sub that it calls and that binary64-eft cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorems about normalize, from_parts, add, subtract and multiply, DoubleDoubleCodeNormalized, DoubleDoubleCodeConstruction, the three theorems about the error bounds and the vectors of these five functions take as the hypothesis Kalyx.Statements.Binary64DoubleDouble.DeliversTwoSum that it returns and that its two results decode to the TwoSum of its operands, which is the conclusion of Kalyx.Statements.Binary64.TwoSumRefines, proved there of another translation of the code and under Primitives.Refines and hypotheses on primitive::add and primitive::sub. That TwoSum is exact is not part of the hypothesis. DoubleDoublePremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::double_double::product_and_error",
+          "source": "src/binary64/double_double.rs",
+          "reason": "The private function through which double_double.rs reaches two_product of src/binary64/error_free.rs; it is one call of it. The cut keeps two_product out of this target, and with it the primitives mul and fma that it calls and that binary64-eft cuts. The generated declaration has no body and no assumption is made about it in Lean: the theorem about multiply, DoubleDoubleCodeNormalized, DoubleDoubleCodeMulBound and the vectors of products take as the hypothesis Kalyx.Statements.Binary64DoubleDouble.DeliversTwoProduct that it returns and that its two results decode to the TwoProduct of its operands, which is the conclusion of Kalyx.Statements.Binary64.TwoProductRefines, proved there of another translation of the code and under Primitives.Refines and hypotheses on primitive::mul and primitive::fma. That TwoProduct is exact, which needs a product that is not too small, is not part of the hypothesis. DoubleDoublePremisesSatisfiable states that the hypotheses can be met together."
+        },
+        {
+          "pattern": "crate::binary64::double_double::text",
+          "source": "src/binary64/double_double.rs",
+          "reason": "The private function that builds the message of a fault; it is one call of String::from, an external item that the target result-states already reaches and that two targets may not share. The generated declaration has no body and no assumption is made about it in Lean: the theorems about nonfinite_input, from_binary64 and from_parts, DoubleDoubleCodeNormalized and the vectors of these three functions take as the hypothesis Kalyx.Statements.Binary64DoubleDouble.TextReturns that it returns, and nothing about what it returns. The kind of a fault, its missing span and its empty list of cause frames stay in the translated code. DoubleDoublePremisesSatisfiable states that the hypotheses can be met together."
+        }
+      ],
+      "models": null,
+      "unconstrained": [],
+      "proves": [
+        "src/binary64/double_double.rs#finite",
+        "src/binary64/double_double.rs#normalize",
+        "src/binary64/double_double.rs#nonfinite_input",
+        "src/binary64/double_double.rs#DoubleDouble::from_binary64",
+        "src/binary64/double_double.rs#DoubleDouble::from_parts",
+        "src/binary64/double_double.rs#DoubleDouble::high",
+        "src/binary64/double_double.rs#DoubleDouble::low",
+        "src/binary64/double_double.rs#DoubleDouble::negate",
+        "src/binary64/double_double.rs#DoubleDouble::add",
+        "src/binary64/double_double.rs#DoubleDouble::subtract",
+        "src/binary64/double_double.rs#DoubleDouble::multiply"
+      ],
+      "unclosed": [
+        "src/binary64.rs#is_finite",
+        "src/binary64.rs#is_zero",
+        "src/binary64.rs#negate",
+        "src/binary64/double_double.rs#nearest_add",
+        "src/binary64/double_double.rs#nearest_mul",
+        "src/binary64/double_double.rs#nearest_fma",
+        "src/binary64/double_double.rs#sum_and_error",
+        "src/binary64/double_double.rs#product_and_error",
+        "src/binary64/double_double.rs#text",
+        "src/error.rs#Error::new"
+      ],
+      "derived": [],
+      "trusted_axioms": [],
+      "proof_modules": [
+        "Kalyx.Proofs.Binary64DoubleDouble.Premises",
+        "Kalyx.Proofs.Binary64DoubleDouble.BitFunctions",
+        "Kalyx.Proofs.Binary64DoubleDouble.Construction",
+        "Kalyx.Proofs.Binary64DoubleDouble.Operations",
+        "Kalyx.Proofs.Binary64DoubleDouble.Bounds",
+        "Kalyx.Proofs.Binary64DoubleDouble.Vectors"
+      ],
+      "obligations": [
+        {
+          "id": "premises-satisfiable",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoublePremisesSatisfiable",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Premises.doubleDoublePremisesSatisfiable"
+          ]
+        },
+        {
+          "id": "is-finite",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.IsFiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.BitFunctions.isFiniteRefines"
+          ]
+        },
+        {
+          "id": "is-zero",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.IsZeroRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.BitFunctions.isZeroRefines"
+          ]
+        },
+        {
+          "id": "negate-bits",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.NegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.BitFunctions.negateRefines"
+          ]
+        },
+        {
+          "id": "finite",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.FiniteRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.finiteRefines"
+          ]
+        },
+        {
+          "id": "normalize",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.NormalizeRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.normalizeRefines"
+          ]
+        },
+        {
+          "id": "nonfinite-input",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.NonfiniteInputRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.nonfiniteInputRefines"
+          ]
+        },
+        {
+          "id": "from-binary64",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.FromBinary64Refines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.fromBinary64Refines"
+          ]
+        },
+        {
+          "id": "from-parts",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.FromPartsRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.fromPartsRefines"
+          ]
+        },
+        {
+          "id": "high",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.HighRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.highRefines"
+          ]
+        },
+        {
+          "id": "low",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.LowRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.lowRefines"
+          ]
+        },
+        {
+          "id": "negate",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleNegateRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.doubleDoubleNegateRefines"
+          ]
+        },
+        {
+          "id": "add",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.AddRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "id": "subtract",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.SubtractRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.subtractRefines"
+          ]
+        },
+        {
+          "id": "multiply",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.MultiplyRefines",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "id": "dd-normalized",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleCodeNormalized",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Bounds.doubleDoubleCodeNormalized"
+          ]
+        },
+        {
+          "id": "construction",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleCodeConstruction",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Bounds.doubleDoubleCodeConstruction"
+          ]
+        },
+        {
+          "id": "dd-add-bound",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleCodeAddBound",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Bounds.doubleDoubleCodeAddBound"
+          ]
+        },
+        {
+          "id": "dd-sub-bound",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleCodeSubBound",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Bounds.doubleDoubleCodeSubBound"
+          ]
+        },
+        {
+          "id": "dd-mul-bound",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleCodeMulBound",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Bounds.doubleDoubleCodeMulBound"
+          ]
+        },
+        {
+          "id": "vectors",
+          "statement": "Kalyx.Statements.Binary64DoubleDouble.DoubleDoubleVectorWitnesses",
+          "theorems": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Vectors.doubleDoubleVectorWitnesses"
+          ]
+        }
+      ],
+      "mutants": [
+        {
+          "name": "dd-lift-accepts-nonfinite",
+          "file": "src/binary64/double_double.rs",
+          "find": "if !is_finite(value) {",
+          "replace": "if false {",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.fromBinary64Refines"
+          ]
+        },
+        {
+          "name": "dd-parts-accept-nonfinite",
+          "file": "src/binary64/double_double.rs",
+          "find": "if !is_finite(hi) || !is_finite(lo) {",
+          "replace": "if false {",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.fromPartsRefines"
+          ]
+        },
+        {
+          "name": "dd-lift-duplicates-value",
+          "file": "src/binary64/double_double.rs",
+          "find": "hi: value,\n            lo: ZERO,",
+          "replace": "hi: value,\n            lo: value,",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.fromBinary64Refines"
+          ]
+        },
+        {
+          "name": "dd-low-zero-not-canonical",
+          "file": "src/binary64/double_double.rs",
+          "find": "lo: if is_zero(lo) { ZERO } else { lo },",
+          "replace": "lo: if is_zero(lo) { negate(ZERO) } else { lo },",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.normalizeRefines"
+          ]
+        },
+        {
+          "name": "dd-negate-wrong-low-field",
+          "file": "src/binary64/double_double.rs",
+          "find": "negate(self.lo)",
+          "replace": "negate(self.hi)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.doubleDoubleNegateRefines"
+          ]
+        },
+        {
+          "name": "dd-normalize-wrong-operand",
+          "file": "src/binary64/double_double.rs",
+          "find": "sum_and_error(hi, lo)",
+          "replace": "sum_and_error(hi, hi)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Construction.normalizeRefines"
+          ]
+        },
+        {
+          "name": "dd-add-skips-final-normalize",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(v.hi, w)",
+          "replace": "Some(Self { hi: v.hi, lo: w })",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-skips-final-normalize",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(ch, cl3)",
+          "replace": "Some(Self { hi: ch, lo: cl3 })",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-wrong-high-factor",
+          "file": "src/binary64/double_double.rs",
+          "find": "product_and_error(self.hi, other.hi)",
+          "replace": "product_and_error(self.hi, self.hi)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-drops-right-low",
+          "file": "src/binary64/double_double.rs",
+          "find": "nearest_fma(self.hi, other.lo, tl0)",
+          "replace": "nearest_fma(ZERO, other.lo, tl0)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-drops-left-low",
+          "file": "src/binary64/double_double.rs",
+          "find": "nearest_fma(self.lo, other.hi, tl1)",
+          "replace": "nearest_fma(ZERO, other.hi, tl1)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-splits-first-fma",
+          "file": "src/binary64/double_double.rs",
+          "find": "nearest_fma(self.hi, other.lo, tl0)",
+          "replace": "nearest_add(nearest_mul(self.hi, other.lo), tl0)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-drops-correction",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(ch, cl3)",
+          "replace": "normalize(ch, ZERO)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-always-none",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(ch, cl3)",
+          "replace": "None",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-multiply-corrupts-zero",
+          "file": "src/binary64/double_double.rs",
+          "find": "pub fn multiply(self, other: Self) -> Option<Self> {",
+          "replace": "pub fn multiply(self, other: Self) -> Option<Self> {\n        if is_zero(self.hi) {\n            return Some(Self { hi: Binary64 { bits: 0x3ff0000000000000 }, lo: ZERO });\n        }",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.multiplyRefines"
+          ]
+        },
+        {
+          "name": "dd-add-drops-left-low",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(self.lo, other.lo)",
+          "replace": "normalize(ZERO, other.lo)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-add-drops-right-low",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(self.lo, other.lo)",
+          "replace": "normalize(self.lo, ZERO)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-add-drops-high-residual",
+          "file": "src/binary64/double_double.rs",
+          "find": "nearest_add(s.lo, t.hi)",
+          "replace": "nearest_add(ZERO, t.hi)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-add-drops-low-tail",
+          "file": "src/binary64/double_double.rs",
+          "find": "nearest_add(t.lo, v.lo)",
+          "replace": "nearest_add(ZERO, v.lo)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-add-always-none",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(v.hi, w)",
+          "replace": "None",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-add-returns-zero",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(v.hi, w)",
+          "replace": "Some(Self { hi: ZERO, lo: ZERO })",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-add-wrong-high-right",
+          "file": "src/binary64/double_double.rs",
+          "find": "normalize(self.hi, other.hi)",
+          "replace": "normalize(self.hi, self.hi)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.addRefines"
+          ]
+        },
+        {
+          "name": "dd-subtract-wrong-sign",
+          "file": "src/binary64/double_double.rs",
+          "find": "self.add(other.negate())",
+          "replace": "self.add(other)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.subtractRefines"
+          ]
+        },
+        {
+          "name": "dd-subtract-negates-left",
+          "file": "src/binary64/double_double.rs",
+          "find": "self.add(other.negate())",
+          "replace": "self.negate().add(other)",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.subtractRefines"
+          ]
+        },
+        {
+          "name": "dd-subtract-always-none",
+          "file": "src/binary64/double_double.rs",
+          "find": "self.add(other.negate())",
+          "replace": "None",
+          "fails": [
+            "Kalyx.Proofs.Binary64DoubleDouble.Operations.subtractRefines"
           ]
         }
       ]

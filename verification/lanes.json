@@ -95,6 +95,15 @@
       "budget": 900
     },
     {
+      "name": "binary64-double-double",
+      "components": [
+        "Binary64DoubleDouble",
+        "Binary64DoubleDoubleMath"
+      ],
+      "modules": [],
+      "budget": 900
+    },
+    {
       "name": "encoding",
       "components": [
         "Encoding"
