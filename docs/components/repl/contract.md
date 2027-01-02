@@ -415,8 +415,10 @@ repository checks must cover:
    lines for updated grammar forms and recording explicit deferrals).
    `repl/tests/replay.rs` replays the two recorded sessions through the program and
    on a `Session` of the library, which give the same bytes, and compares each
-   outcome with the recorded reply; it names every line that does not run and every
-   known difference. The [vectors README](../../../vectors/README.md#replay-of-the-recorded-sessions)
+   outcome with the recorded reply. It names every known difference of the
+   outcomes, and each line that does not run because its value waits for a later
+   release or because it is deferred; the other lines of later releases it only
+   counts. The [vectors README](../../../vectors/README.md#replay-of-the-recorded-sessions)
    describes the replay.
 
 ## Extractability

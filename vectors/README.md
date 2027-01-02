@@ -727,10 +727,11 @@ the rows about the command line, which run through the program
   runs through the program, since the library entry has no usage error. A
   case with `--work N` for an `N` other than 0 is not compared, but for seven
   that run through the program.
-- A case of `program` is written in the syntax of kalyx: `WRITTEN_PROGRAMS` in
-  `tests/slices.rs` holds the text of the two programs that are compared as requests
-  and differ, in which `;` stands between the statements, a call has its arguments in
-  parentheses and `run` stands before a command. The texts of two more are among the
+- A case of `program` is written in the syntax of kalyx, in which `;` stands
+  between the statements, a call has its arguments in parentheses and `run` stands
+  before a command. `WRITTEN_PROGRAMS` in `tests/slices.rs` holds the text of three
+  programs that differ. Two are compared as requests, and the third runs through the
+  program; its text and that of one more are among the
   [rows that run through the program](#rows-that-run-through-the-program).
 - A case of `assume` or `assumptions` runs in a new session under the default
   limits. The scope that `assumptions` takes becomes an entry of its role
@@ -745,17 +746,17 @@ the rows about the command line, which run through the program
 - **Frozen algebraic literal rewrites (replay harness only).** The earlier
   command-line vectors are never edited; when a slice replays an expression
   operand or expected answer written with an earlier literal head,
-  `tests/slices.rs` mechanically rewrites only those literal heads to release
-  0.2 syntax before parsing:
+  `tests/support/expected.rs` mechanically rewrites only those literal heads to
+  release 0.2 syntax before parsing:
   - `principal(u, n)` $\mapsto$ `rootn(u, n)` (principal $n$-th root);
   - `radical(q, n)` $\mapsto$ `rootn(q, n)` when $q$ is a nonnegative rational
     literal, and `-rootn(-q, n)` when $q$ is a negative rational literal and
     $n$ is odd.
 - **Frozen real-set and interval literal mapping (replay harness only).**
   Because release 0.2 uses strictly additive `set_input` constructors rather
-  than bracketed intervals, `inf`, or `empty`, `tests/slices.rs` mechanically
-  translates frozen set/interval operands and expected outputs before replay
-  (leaving the vector files untouched):
+  than bracketed intervals, `inf`, or `empty`, `tests/support/expected.rs`
+  mechanically translates frozen set/interval operands and expected outputs before
+  replay (leaving the vector files untouched):
   - `empty` and `empty set` $\mapsto$ `union()`;
   - `(-inf, inf)` $\mapsto$ `reals()`;
   - `[a, b]` $\mapsto$ `Icc(a, b)`, `[a, b)` $\mapsto$ `Ico(a, b)`,
@@ -854,14 +855,16 @@ above.
 
 #### Replay of the recorded sessions
 
-`repl/tests/replay.rs` replays the two terminal sessions, the nine `repl` cases
-of the slice `terminal_session` and the sessions of ten more rows
-`interface::repl` and `interface::terminal` of `integration_tests.tsv`. The lines of a recording run
-in their order in one session, through the program `kalyx-repl` and on a
-`Session` of the library, which must give the same lines, diagnostics and status,
-byte for byte. The sessions of three tests, which the earlier implementation ran in
-a pseudo-terminal, run in the process of the test, with the prompt on. Each
-outcome is then compared with the recorded reply.
+`repl/tests/replay.rs` replays the two terminal sessions, the nine `repl` cases of
+the slice `terminal_session` and the sessions of ten more rows `interface::repl` and
+`interface::terminal` of `integration_tests.tsv`. The lines of a recording run in
+their order in one session, through the program `kalyx-repl` and on a `Session` of
+the library, which must give the same lines, diagnostics and status, byte for byte.
+The sessions of three tests, which the earlier implementation ran in a
+pseudo-terminal, run in the process of the test, with the prompt on. Each outcome is
+then compared with the recorded reply. When a line had failed, the earlier session
+wrote `session completed with errors` at its end; kalyx does not, and of the end of
+a session only the status is compared.
 
 | | `terminal_session.tsv` | `terminal_collections.tsv` | Together |
 | --- | --- | --- | --- |
@@ -891,8 +894,11 @@ outcome is then compared with the recorded reply.
   with, and the [errors contract](../docs/components/errors/contract.md#kinds-of-the-earlier-implementation)
   gives the kind in kalyx.
 
-A table of the test, `KNOWN`, holds every difference with what kalyx gives now, and
-fails when a row of it does not differ or another row does:
+A table of the test, `KNOWN`, holds every difference with what kalyx gives now in
+the answer, the result state, the kind of an error, what is committed, how a line is
+written or read, the help, and the status of a session. The texts of errors and the
+last line of a session are not among them. The test fails when a row of the table
+does not differ or another row does:
 
 | Cause | Rows |
 | --- | --- |
