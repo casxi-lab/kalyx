@@ -1,0 +1,85 @@
+# The interfaces of the standard library that the library kalyx and the
+# packages that it needs use outside tests and build scripts.
+#
+# `cargo xtask interfaces` exports the list, and a test of xtask fails when it
+# differs, so a change of an interface or of a dependency changes this file in
+# the same change; `cargo xtask interfaces --write` writes it. The program
+# src/main.rs and the interactive session in repl/ are not read.
+#
+# `package <name> core`: neither the package nor one that it needs loads
+# `std`, so it can use no interface that `core` and `alloc` lack.
+# `package <name> std`: the package is read for the lines below.
+# `listed <entry> <packages>`: an entry of guard/std-paths.txt that permits
+# what the packages use.
+# `unlisted <interface> <packages>`: an interface that no entry permits. In a
+# dependency, a method of `f64` is found by its name alone.
+
+package block-buffer core
+package cfg-if core
+package cpufeatures core
+package crypto-common core
+package digest core
+package hybrid-array core
+package kalyx std
+package libc core
+package num-bigint std
+package num-integer std
+package num-rational std
+package num-traits std
+package sha2 core
+package typenum core
+listed f64::mul_add kalyx num-traits
+listed f64::sqrt kalyx num-bigint num-integer num-traits
+listed std::borrow kalyx
+listed std::boxed kalyx
+listed std::cmp kalyx
+listed std::collections::BTreeMap kalyx
+listed std::collections::BTreeSet kalyx
+listed std::convert kalyx
+listed std::error::Error kalyx num-bigint num-rational
+listed std::fmt kalyx
+listed std::iter kalyx
+listed std::marker kalyx
+listed std::mem kalyx
+listed std::rc kalyx
+listed std::result kalyx
+listed std::slice kalyx
+listed std::str kalyx
+listed std::sync::Arc kalyx
+listed std::sync::atomic::AtomicBool kalyx
+listed std::sync::atomic::Ordering kalyx
+listed std::time::Instant kalyx
+listed std::vec kalyx
+unlisted f64::acos num-traits
+unlisted f64::acosh num-traits
+unlisted f64::asin num-traits
+unlisted f64::asinh num-traits
+unlisted f64::atan num-traits
+unlisted f64::atan2 num-traits
+unlisted f64::atanh num-traits
+unlisted f64::cbrt num-bigint num-integer num-traits
+unlisted f64::ceil num-bigint num-traits
+unlisted f64::cos num-traits
+unlisted f64::cosh num-traits
+unlisted f64::div_euclid num-bigint num-traits
+unlisted f64::exp num-bigint num-integer num-traits
+unlisted f64::exp2 num-traits
+unlisted f64::exp_m1 num-traits
+unlisted f64::floor num-traits
+unlisted f64::fract num-rational num-traits
+unlisted f64::hypot num-traits
+unlisted f64::ln num-bigint num-integer num-traits
+unlisted f64::ln_1p num-traits
+unlisted f64::log num-traits
+unlisted f64::log10 num-traits
+unlisted f64::log2 num-bigint num-traits
+unlisted f64::powf num-traits
+unlisted f64::powi num-bigint num-rational num-traits
+unlisted f64::rem_euclid num-bigint num-traits
+unlisted f64::round num-traits
+unlisted f64::sin num-traits
+unlisted f64::sin_cos num-traits
+unlisted f64::sinh num-traits
+unlisted f64::tan num-traits
+unlisted f64::tanh num-traits
+unlisted f64::trunc num-bigint num-rational num-traits

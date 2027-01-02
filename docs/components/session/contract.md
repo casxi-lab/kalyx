@@ -1111,7 +1111,9 @@ against it.
   interactive REPL binary crate** (`repl/Cargo.toml`), which is never linked
   into library hosts. Both `kalyx` and `kalyx-repl` enforce
   `#![forbid(unsafe_code)]`, and no signal-handling crate may ever enter the
-  `kalyx` library non-test dependency closure.
+  `kalyx` library non-test dependency closure. The
+  [export of the standard library interfaces](../../../CONTRIBUTING.md#standard-library-interfaces)
+  reads this closure, and the guard step the code of the library.
 
 ### Complexity
 
@@ -1290,11 +1292,10 @@ of.
 
 ## Current deviations
 
-- The [repository guard](../../../CONTRIBUTING.md#guard) scans only the code of
-  the package, for disallowed interfaces and for `std` paths that are not
-  permitted, and checks the dependencies by the names of their packages. Of
-  these, `sha2` and the packages that it needs were scanned
-  [by hand](../encoding/contract.md#transitive-closure-verification). The scan
-  of the whole non-test dependency closure, which the
-  [boundary](#unified-storage-pool-and-dependency-closure-boundary) states, is
-  planned for release 0.3.
+- The [boundary](#unified-storage-pool-and-dependency-closure-boundary)
+  keeps the transcendental functions of the host `libm` out of the
+  dependency closure, but `num-bigint` and `num-integer`, whose `std`
+  features are on, call `log2`, `ln`, `exp` and `cbrt`: to size the buffer
+  of a conversion between radices, and for the first guess of an integer
+  root, which exact integer steps then correct. No result depends on the
+  values of these calls.

@@ -375,6 +375,32 @@ that does, they pass only in the run that adding the label `full-check`
 starts: they fail before it, which is expected, and again after any later
 event until the label is removed and added again.
 
+### Standard library interfaces
+
+`cargo xtask interfaces` exports the interfaces of the standard library that
+the library and its dependencies use, and compares them with
+[api/std-interfaces.txt](api/std-interfaces.txt). A host that provides the
+standard library itself reads from that file what the library needs. The
+command reads the non-test code of the library from `src/lib.rs` on, without
+the program `src/main.rs` and the interactive session, and of every package
+that `cargo metadata` resolves for it outside tests and build scripts. A
+package that is `#![no_std]`, has no `extern crate std` that its features
+compile, and needs no package that does, is listed as `core` and has no
+interface in the list: the compiler loads no `std` for it. For every other
+package, the list holds the paths of `std`, each as the entry of
+`guard/std-paths.txt` that permits it or, where none does, as written; the
+macros that only `std` has; and the methods of `f64` that only `std` has,
+which in a dependency are found by name.
+
+The command fails when the library or a dependency uses a path below
+`std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
+`std::thread`, one of the names that the guard denies, such as `HashMap`, or a
+macro that prints. So the library itself writes no output and reads no
+argument. It also fails when the export differs from the file, which
+`cargo xtask interfaces --write` brings up to date. A test of xtask makes the
+same comparison in `cargo xtask check`, so a change of the code or of a
+dependency that changes the interfaces changes the file in the same commit.
+
 ## Proof fields
 
 A pull request with the label `spec` or `proof` gives the proof fields of

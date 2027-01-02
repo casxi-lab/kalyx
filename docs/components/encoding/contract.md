@@ -1651,57 +1651,18 @@ Verified build properties on the locked closure:
 
 ### Transitive closure verification
 
-To reproduce the non-test `std` path export and disallowed runtime API scan
-over the locked 9-crate `sha2` closure (`block-buffer`, `cfg-if`,
-`cpufeatures`, `crypto-common`, `digest`, `hybrid-array`, `libc`, `sha2`,
-`typenum`), unpack the locked sources with `cargo xtask formal vendor` and
-inspect every `.rs` file outside `tests/`, `benches/`, `examples/`, and
-`#[cfg(test)]` items:
-
-```sh
-cargo xtask formal vendor --out <vendor-dir>
-python3 - <vendor-dir> <<'PY'
-import os, pathlib, re, sys
-
-vendor = pathlib.Path(sys.argv[1])
-crates = [
-    "block-buffer-0.12.3", "cfg-if-1.0.5", "cpufeatures-0.3.2",
-    "crypto-common-0.2.2", "digest-0.11.3", "hybrid-array-0.4.16",
-    "libc-0.2.191", "sha2-0.11.1", "typenum-1.20.1",
-]
-disallowed = re.compile(
-    r"\b(?:std::thread|HashMap|HashSet|RandomState|SystemTime|catch_unwind)\b"
-    r"|\bthread_local\s*!"
-)
-std_path = re.compile(r"\b(?:use\s+)?(?:::)?std::[A-Za-z0-9_:{}*,\s]+")
-for crate in crates:
-    for root, dirs, files in os.walk(vendor / crate):
-        dirs[:] = sorted(d for d in dirs if d not in {"tests", "benches", "examples"})
-        for fname in sorted(files):
-            if not fname.endswith(".rs"):
-                continue
-            path = pathlib.Path(root) / fname
-            text = path.read_text(encoding="utf-8")
-            # Strip line comments and #[cfg(all(..., test, ...))] / #[cfg(test)] mod tests.
-            lines = [ln for ln in text.splitlines() if not ln.lstrip().startswith("//")]
-            body = "\n".join(lines)
-            body = re.sub(r"#\[cfg\([^\n]*\btest\b[^\n]*\)\]\s*mod\s+\w+\s*\{[\s\S]*?\n\}", "", body)
-            rel = path.relative_to(vendor).as_posix()
-            for m in std_path.finditer(body):
-                print("STD:", rel, " ".join(m.group(0).split()))
-            for m in disallowed.finditer(body):
-                print("DISALLOWED:", rel, m.group(0))
-PY
-```
-
-Across the locked 9-crate closure, all compiled target library sources (`src/`,
-516 files) report `0` non-test `std` paths and `0` disallowed runtime API hits
-(`std::thread`, `HashMap`, `HashSet`, `RandomState`, `SystemTime`,
-`thread_local!`, `catch_unwind`). The only `std` paths in the closure appear in
-the two host-only Cargo build scripts (`cpufeatures-0.3.2/build.rs` and
-`libc-0.2.191/build.rs`, neither linked into target artifacts, with `0`
-disallowed runtime API hits); `cpufeatures-0.3.2/src/aarch64.rs` uses
-`extern crate std` and `std::panic::catch_unwind` solely inside
+[`cargo xtask interfaces`](../../../CONTRIBUTING.md#standard-library-interfaces)
+exports the interfaces of `std` that the library and its whole non-test
+dependency closure use, the 9 packages above among them, and a test of xtask
+fails when the export differs from
+[api/std-interfaces.txt](../../../api/std-interfaces.txt). In that list all 9
+packages are `core`: each is `#![no_std]`, none compiles an `extern crate std`
+outside its tests, and none needs a package that does, so no path of `std`
+can compile in them, and with it none of `std::thread`, `HashMap`, `HashSet`,
+`RandomState`, `SystemTime`, `thread_local!` and `catch_unwind`. The build
+scripts of `cpufeatures` and `libc` use `std` on the host and are not linked
+into the library; `cpufeatures-0.3.2/src/aarch64.rs` uses `extern crate std`
+and `std::panic::catch_unwind` solely inside
 `#[cfg(all(test, target_vendor = "apple"))] mod tests`.
 
 ## Receiving checks, limits, and error mapping
