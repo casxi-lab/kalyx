@@ -6,11 +6,12 @@
 //! `vectors/r02.tsv` through line mode, and one request of every operation and
 //! further ones, with operands by role in the fifth field of a line, in
 //! argument mode, in line mode and in the library, all compared byte for byte
-//! with the lines of the command entry; and the diagnostics of line mode with
-//! their places in the whole line, which change no result line; and `kalyx
-//! repl`, with a script in the place of the program `kalyx-repl`, whose own
-//! tests are in `repl/`. The forms, the line format and the exit statuses are
-//! those of `docs/semantics.md`.
+//! with the lines of the command entry; the same for the last request of
+//! sessions, alone and with everything that it reads written out; the
+//! diagnostics of line mode with their places in the whole line, which change
+//! no result line; and `kalyx repl`, with a script in the place of the program
+//! `kalyx-repl`, whose own tests are in `repl/`. The forms, the line format and
+//! the exit statuses are those of `docs/semantics.md`.
 
 #![allow(
     clippy::expect_used,
@@ -29,8 +30,11 @@ use kalyx::context::CancelFlag;
 use kalyx::{Context, ErrorKind, FaultKind, Limits, Request, execute};
 
 mod requests;
+#[path = "requests/sessions.rs"]
+mod sessions;
 
 use requests::{REQUESTS, Row, forms};
+use sessions::PAIRS;
 
 const VECTORS: &str = include_str!("../vectors/r02.tsv");
 
@@ -702,7 +706,7 @@ fn every_operation_can_be_written_in_both_modes() {
         "rand-permute",
     ];
     let rows = forms();
-    assert!(without_a_form(&rows).is_empty());
+    assert_eq!(without_a_form(&rows), [""; 0]);
     assert_eq!(rows.len(), operations().len());
     for row in &rows {
         let (request, _) = requests::request(row);
@@ -746,6 +750,34 @@ fn an_operation_without_a_form_fails_the_check() {
 fn both_modes_and_the_library_give_the_same_line_for_every_request() {
     assert_eq!(REQUESTS.len(), 133);
     assert_every_entry_gives(&REQUESTS);
+}
+
+// Without a session, a request that reads names, assumptions or functions of
+// one has another outcome, the same in every entry. With all of them written
+// out it has the outcome of the session, which the tests of `repl/` compare
+// with the written line.
+#[test]
+fn a_request_of_a_session_has_its_outcome_here_when_all_is_written_out() {
+    assert_eq!(PAIRS.len(), 24);
+    let alone: Vec<Row> = PAIRS.iter().map(|pair| pair.alone).collect();
+    let same: Vec<Row> = PAIRS.iter().map(|pair| pair.same).collect();
+    assert_every_entry_gives(&alone);
+    assert_every_entry_gives(&same);
+    // The fields of a line but its three versions.
+    let outcome = |line: &str| -> Vec<String> {
+        let fields = line.split('\t').map(str::to_string).enumerate();
+        fields
+            .filter(|(index, _)| !(1..4).contains(index))
+            .map(|(_, field)| field)
+            .collect()
+    };
+    for pair in &PAIRS {
+        let (_, line) = pair.session.last().unwrap();
+        assert_eq!(outcome(pair.same.3), outcome(line), "{line}");
+        assert_ne!(outcome(pair.alone.3), outcome(line), "{line}");
+        // The request is none of those of the shared table.
+        assert!(REQUESTS.iter().all(|row| row.0 != pair.same.0), "{line}");
+    }
 }
 
 #[test]

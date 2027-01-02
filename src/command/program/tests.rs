@@ -487,6 +487,12 @@ fn a_loop_changes_the_names_of_its_frame_alone() {
             "{ let t = 1; for k in [1, 2] do { if k > 0 then { let t = 7 } else { 0 } }; t }",
             "1",
         ),
+        // Such a branch keeps its names also where a loop in it changes them.
+        (
+            "{ let t = 1; for k in [1] do { if true then \
+             { for x in [1, 2] do { let t = t + x }; t } else { 0 } }; t }",
+            "1",
+        ),
         // An inner loop changes the name of the round around it, and that of the
         // body of the program.
         (
