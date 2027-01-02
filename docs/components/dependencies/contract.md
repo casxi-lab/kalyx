@@ -645,10 +645,10 @@ The rules of the cache key are tested as follows; the
 of the other functions and of the commands:
 
 - **Vectors.** [`vectors/cache_key.tsv`](../../../vectors/README.md#cache-keys) holds
-  55 inputs with their preimages and keys, which were computed outside the library.
+  57 inputs with their preimages and keys, which were computed outside the library.
   They vary every field that a request of this release can have, and hold a request
   without a key and the lists of names that are refused. Their compiled inputs are
-  all of the kind `term`.
+  terms, a function with the value that it has captured, and a program.
   `the_vectors_give_their_preimages_and_keys` in `src/encoding/cache_key_tests.rs`
   reproduces them under the engine versions that they name.
 - **What the key holds.** In `tests/cache_key.rs`:

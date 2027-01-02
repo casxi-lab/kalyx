@@ -105,9 +105,8 @@ grammar of `parse_with_calls` and of `parse_literal` with calls.
     algebra and real-set display: [real sets](../real-sets/contract.md).
   - The types of the compiled units and what makes two of them equal, and what a
     user function or a program does when it runs and the values that it
-    captures, which are planned:
-    [user functions and programs](../program/contract.md). The operations that
-    its commands run: the
+    captures: [user functions and programs](../program/contract.md). The
+    operations that its commands run: the
     [command entry](../command/contract.md#the-dispatch-table).
   - Later extensions of the grammar, which come with their first user: dot
     field access `r.field`, which release 0.3 explicitly
