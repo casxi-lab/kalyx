@@ -146,3 +146,20 @@ L144		blank	-	0	-	-
 L145	  \t 	blank	-	0	-	-
 L146	eval 1\r	request	eval |  | 1	0	value	-
 L147	:quit\r	quit	-	0	-	-
+L148	fn f(x) = x + 1	request	fn |  | fn f(x) = x + 1	0	committed	-
+L149	fn g(x) := { let a = x; a }	request	fn |  | fn g(x) := { let a = x; a }	0	committed	-
+L150	   fn   f(x) = x  	request	fn |  | fn   f(x) = x	0	committed	-
+L151	fn\tf(x) = x	request	fn |  | fn\tf(x) = x	0	committed	-
+L152	--var x fn f(x) = x	request	fn | x | fn f(x) = x	0	committed	-
+L153	fn fn f(x) = x	request	fn |  | fn fn f(x) = x	1	error Syntax	-
+L154	fn	usage	missing INPUT	2	-	0..2
+L155	fn ; right=x	usage	missing INPUT	2	-	0..12
+L156	fn(x) = x	request	literal |  | fn(x) = x	1	error Syntax	-
+L157	let g = fn f(x) = x	let g	fn |  | fn f(x) = x	1	error-at Unsupported	-
+L158	call f(2)	request	call |  | call f(2)	1	error UnknownSymbol	-
+L159	--var x call f(2); right=x	request	call | x | call f(2) | right=x	1	error-at Unsupported	-
+L160	call call f(2)	request	call |  | call call f(2)	1	error Syntax	-
+L161	  call 	usage	missing INPUT	2	-	2..6
+L162	let y = call f(2)	let y	call |  | call f(2)	1	error UnknownSymbol	-
+L163	let y = call	usage	missing INPUT	2	-	8..12
+L164	--var x let y = call f(2)	let y	call | x | call f(2)	1	error UnknownSymbol	-

@@ -18,9 +18,9 @@ one-shot CLI option syntax and `kalyx repl` subcommand dispatch to
 to [context](../context/contract.md), and user functions and program blocks to
 [user functions and programs](../program/contract.md).
 
-**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. Two
-[testing obligations](#testing-obligations) are planned for release 0.3 and not
-met yet; [current deviations](#current-deviations) names them.
+**Status.** Implemented in the crate `repl/`, and `kalyx repl` starts it. One
+[testing obligation](#testing-obligations) is planned for release 0.3 and not
+met yet; [current deviations](#current-deviations) names it.
 
 ## Scope and external UI-host boundary
 
@@ -240,10 +240,11 @@ same cases, `tests/fixtures/startup_options.tsv`.
 
 Of the requests whose operation is in the dispatch table, which have every role
 that it requires and an input only when it reads one, and whose roles have the
-form above, without a line feed and without white space at their ends, three
+form above, without a line feed and without white space at their ends, four
 cannot be written: one whose operation reads an input that is empty, one with a
-form feed at an end of a text and outside a string, and one whose variable is
-empty though given, or holds white space.
+form feed at an end of a text and outside a string, one whose variable is
+empty though given, or holds white space, and one of `fn` or `call` whose input
+is not that word, then white space other than a line feed, and then more text.
 
 ### Front-end line forms
 
@@ -350,9 +351,10 @@ contract links that table rather than duplicating it. It reads the table so:
 ## Testing obligations
 
 The unit tests of `repl/src/options.rs`, `repl/tests/session.rs`,
-`repl/tests/program.rs`, `repl/tests/interrupt.rs`, the tests of
-`xtask/src/guard/repl.rs` and, for `kalyx repl`, those of `src/main.rs` and
-`tests/cli.rs` cover the items below, but for the parts marked planned. The
+`repl/tests/program.rs`, `repl/tests/interrupt.rs`, `repl/tests/entries.rs`,
+`repl/tests/resources.rs`, the tests of `xtask/src/guard/repl.rs` and, for
+`kalyx repl` and the two other entries, those of `src/main.rs` and
+`tests/cli.rs` cover the items below, but for the one marked planned. The
 test suites and the repository checks must cover:
 
 1. **Isolation and guard verification.** `cargo tree --manifest-path Cargo.toml --locked --edges normal,build`
@@ -368,20 +370,47 @@ test suites and the repository checks must cover:
    charge of a request, and a deadline that starts with each request on an
    injected clock. No test depends on when a signal arrives, and a test sends a
    signal only to a child of its own, by its process number.
+   `repl/tests/resources.rs` takes ten requests, nine of which read or change the
+   session, to every charge and to both sides of their limits of work and storage,
+   and compares each run with the same requests on a `Session` of the library.
 3. **Interactive syntax and dispatch completeness.** `:get`, `:vars`, `:clear`,
    `:help` (matching `kalyx::command::operations()`), `:quit`, `:exit`, unknown
    `:meta` (exit `2`), top-level `let`, missing required operands on recognized
    commands (exit `2`), every case of `repl/tests/fixtures/lines.tsv` with its
    request or its place, and random requests written as a line and read back.
-   Planned: top-level `let` vs program-local `let`, and a completeness test
-   failing if any dispatch-table operation lacks a REPL invocation form.
-4. **Three-entry byte parity and sequential replay (planned).** Byte-for-byte `serialize`
-   equivalence across library, one-shot CLI, and REPL for representative
-   requests (including `value`, `answer` with trailing decimal fields, `state`,
-   `error`, `error-at`, and `committed` lines), plus sequential single-session
-   replay of terminal session fixtures without modifying `vectors/` (using a
-   test-only syntax adapter for updated grammar forms and recording explicit
-   deferrals).
+   Top-level `let` vs program-local `let`: `tests/requests/sessions.rs` holds
+   sessions beside programs that bind the same names, and
+   `repl/tests/resources.rs` checks that a program with a `let` binds nothing in
+   the session. A completeness test, which fails if any dispatch-table operation
+   lacks a REPL invocation form:
+   `every_operation_can_be_written_in_the_session` in `repl/tests/entries.rs`
+   runs a written line for each, and `an_operation_without_a_form_fails_the_check`
+   takes each of them away.
+4. **Three-entry byte parity.** Byte-for-byte `serialize` equivalence across
+   library, one-shot CLI, and REPL for representative requests, with `value`,
+   `answer` with and without trailing decimal fields, `state`, `error` and
+   `error-at` lines. `tests/cli.rs` holds the library and both modes of the CLI to
+   the lines written in `tests/requests/`, and `repl/tests/entries.rs` holds the
+   library and the REPL to the same lines. Three things are compared between a
+   `Session` of the library and the REPL alone:
+   - Requests that use the session, with their `committed` lines: those of an
+     operation that needs a session, and those that read its names, assumptions or
+     functions. The one-shot CLI has no session.
+   - Requests in a session that holds a binding or an assumption, also those that
+     read none of them: what a session holds
+     [counts against](../session/contract.md#unified-storage-pool-and-dependency-closure-boundary)
+     `max_nodes` and `max_storage_bytes` of every request, so a request can exceed
+     them there and not without a session.
+   - Requests whose outcome depends on `max_work`, the deadline or a cancellation.
+     `Session::execute` charges one unit for the
+     [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
+     which the stateless `execute` does not, and every charge observes a
+     cancellation and the deadline before it checks `max_work`. So such a request
+     can end one charge earlier in a session, with another line.
+     `repl/tests/resources.rs` compares them.
+5. **Sequential replay (planned).** Sequential single-session replay of terminal
+   session fixtures without modifying `vectors/` (using a test-only syntax adapter
+   for updated grammar forms and recording explicit deferrals).
 
 ## Extractability
 
@@ -391,11 +420,8 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 ## Current deviations
 
-- The [testing obligation](#testing-obligations) 4 and the planned part of 3 are
-  not met yet; they are planned for release 0.3.
-- The reading of a line does not follow the rule for `fn` and `call` under
-  [Calculation](#reading-a-line) yet; that is planned for release 0.3. Until then the word
-  is written twice, as in `fn fn f(x) = x + 1` and `call call f(2)`.
+- The [testing obligation](#testing-obligations) 5 is not met yet; it is planned
+  for release 0.3.
 - CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
   is neither compiled nor tested, nor is the crate `repl/` there.
 

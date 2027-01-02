@@ -12,6 +12,10 @@ use crate::options::{BOTH, DEADLINE, LIMITS, Settings, Startup, WORK, decimal, n
 /// The operation whose input a line is that starts with no operation.
 const EXPRESSION: &str = "literal";
 
+/// The operations whose input starts with their own name, as the grammar of a
+/// definition, `fn f(x) = x + 1`, and of a call, `call f(2)`, asks for.
+const NAME_IN_INPUT: [&str; 2] = ["fn", "call"];
+
 /// What a line asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Line {
@@ -282,10 +286,12 @@ fn calculation(line: &str, start: usize) -> Result<(&str, String, Vec<Entry<'_>>
     let mut input = String::new();
     let mut operands = Vec::new();
     if found.reads_input() {
-        let (read, stop) = text(line, from)?;
+        let named = NAME_IN_INPUT.contains(&found.name());
+        let (read, stop) = text(line, if named { start } else { from })?;
         if stop < line.len() {
             operands = entries(line, stop + 1)?;
         }
+        // Nothing after the name is no input, also where the text holds it.
         if stop == from {
             return Err(Usage::new("missing INPUT", start, end));
         }
