@@ -977,9 +977,10 @@ no result:
   lost case.
 - `false` for `is_zero(lo)` in `normalize` of `src/binary64/double_double.rs`,
   which takes away the step that stores a zero low part as $+0$. The low part is
-  the error of `two_sum`, which is $+0$ whenever it is a zero, so the step
-  changes no bit. This rests on `sum_and_error` returning the results of
-  `two_sum`, which the target assumes, as `DeliversTwoSum`, and does not prove.
+  the error of the TwoSum of the operands, which is $+0$ whenever it is a zero,
+  so the step changes no bit. This rests on the hypothesis `DeliversTwoSum`, that
+  the two results of `sum_and_error` decode to that TwoSum, which the target
+  assumes and does not prove.
 
 Two more change a result, but only for operands that no operation on valid
 intervals uses:
