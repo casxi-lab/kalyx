@@ -201,7 +201,11 @@ fn text(message: &str) -> String {
 pub(crate) fn resolve(name: &[u8], span: Option<Span>) -> Result<FunctionId> {
     match lookup(name) {
         Some(id) => Ok(id),
-        None => Err(Error::new(FaultKind::Syntax, span, text("unknown function"))),
+        None => Err(Error::new(
+            FaultKind::Syntax,
+            span,
+            text("unknown function"),
+        )),
     }
 }
 
