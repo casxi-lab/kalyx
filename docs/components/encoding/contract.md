@@ -2424,11 +2424,12 @@ Of the following suites, 1, 4 and 5 cover all 53 kinds. Their lists are compared
    - Four times for one value of each kind, a byte of its encoding is changed, and the
      result is read with the digest of the value and as a stored value of each class.
      `VerificationFailure` occurs only for bytes that are the encoding of another value.
+   - Each value is displayed twice with the same bytes. A display charges each of them as
+     output, and fails with `ResourceLimit` under a limit of one byte less.
    - `every_kind_of_the_table_is_registered_encoded_read_back_and_displayed` takes the
-     kinds from the table of [value kinds](../../semantics.md#value-kinds). Each is
-     registered under its name and its tag, and covered by the encoding; a random value of
-     it round-trips as above; and its display is twice the same bytes, each of which is
-     charged as output, and fails with `ResourceLimit` under a limit of one byte less.
+     kinds from the table of [value kinds](../../semantics.md#value-kinds). They are those
+     of the registry, each is covered by the encoding, and one more random value of each
+     passes the checks above.
    - `src/encoding/tests.rs` has the two zeros, a subnormal and the largest finite
      `binary64`, and `FaultKind::Unsupported` for each tag from `0xC0` to `0xC3`.
 2. **Enum code tables.** `src/encoding/tests.rs` fixes every assigned code in the five

@@ -563,6 +563,14 @@ fn the_states_of_a_snapshot_name_the_tests_of_their_encodings() {
         .filter(|line| line.starts_with("| Saving and restoring "));
     let states: Vec<&str> = states.collect();
     assert_eq!(states.len(), 4, "{states:?}");
+    for state in [
+        "the random streams",
+        "the bindings and the version",
+        "the user functions and the programs",
+        "the session-scoped assumptions",
+    ] {
+        assert!(states.iter().any(|row| row.contains(state)), "{state}");
+    }
     for state in states {
         let tests: Vec<_> = state
             .split('`')

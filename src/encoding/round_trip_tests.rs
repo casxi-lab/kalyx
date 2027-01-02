@@ -2,7 +2,8 @@
 //! fixed seed and a fixed number of values. Each value and its copy have the same
 //! structure, kind and cost, and the copy has the same encoding. The cost of the
 //! kinds in [`ISOLATED`] can differ, by the bytes of intervals that no encoding
-//! holds. Each irrational root of the copy lies where that of the value does.
+//! holds. Each irrational root of the copy lies where that of the value does. Each
+//! value is displayed too, within exact limits.
 //!
 //! A draw that does not give a value of the kind is repeated, at most [`TRIES`]
 //! times, and never replaced by a fixed value. Each kind states how many
@@ -32,7 +33,9 @@ use super::polynomial_tests::{self, element_value, field, field_value};
 use super::term_boundary_tests::{random_scope, random_term, roomy};
 use super::term_tests::{self, series_value, term, value_of};
 use super::terms::shape_byte;
-use super::tests::{Verdict, binary64, context_with, default_context, number_value, rational};
+use super::tests::{
+    Verdict, binary64, context_with, default_context, exceeded_field, number_value, rational,
+};
 use super::*;
 use crate::algebra::{MultivariateFactorization, SquarefreeDecomposition};
 use crate::assumptions::{Assumptions, Property};
@@ -55,7 +58,7 @@ use crate::value::{
     BaseScalarRing, EnumerationKind, IteratorValue, MapKey, Stage, VALUE_KINDS, find_kind,
     find_kind_by_tag, is_finite_bits,
 };
-use crate::{ErrorKind, Evidence, Guarantee, LimitId, Truth};
+use crate::{ErrorKind, Evidence, Guarantee, Truth};
 
 /// The seed of the kind with the wire tag 0; that of any other kind is larger by
 /// its tag.
@@ -436,6 +439,7 @@ fn check_kind(name: &str) {
         assert_eq!(value.descriptor().name(), name);
         case(format!("{name} {index}: {value:?}"), || {
             encodings.insert(checked_encoding(&value));
+            check_display(&value);
         });
         variants.extend(shown);
     }
@@ -533,7 +537,10 @@ fn the_plans_are_the_registered_kinds_and_draw_3508_values() {
 #[test]
 fn every_kind_of_the_table_is_registered_encoded_read_back_and_displayed() {
     let names = semantics_value_kind_names();
-    assert_eq!((names.len(), VALUE_KINDS.len(), PLANS.len()), (53, 53, 53));
+    assert_eq!(names.len(), 53);
+    let named: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+    let registered: BTreeSet<&str> = VALUE_KINDS.iter().map(|kind| kind.name()).collect();
+    assert_eq!(named, registered);
     for name in &names {
         case(name.clone(), || {
             let kind = find_kind(name).expect("a registered kind");
@@ -565,10 +572,7 @@ fn check_display(value: &Value) {
     assert_eq!((shown.unwrap(), charged), (text.clone(), text.len() as u64));
     let (shown, charged) = within(text.len() - 1);
     assert!(charged < text.len() as u64);
-    let error = shown.unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::ResourceLimit);
-    let limit = error.exceeded().unwrap();
-    assert_eq!(limit.id(), &LimitId::Field(LimitField::OutputBytes));
+    assert_eq!(exceeded_field(shown), LimitField::OutputBytes);
 }
 
 #[test]
