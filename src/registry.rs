@@ -187,6 +187,13 @@ pub(crate) fn lookup(name: &[u8]) -> Option<FunctionId> {
     None
 }
 
+/// An owned copy of `message`, the text of a fault. It is the only function of
+/// this file that builds a string, so that a proof target can cut it and prove
+/// everything else about a fault.
+fn text(message: &str) -> String {
+    String::from(message)
+}
+
 /// The identifier of the record named `name`. A name that the registry does
 /// not hold fails with `Fault(Syntax)` and the span `span` that the caller
 /// gives, such as that of the name in the input; there is no other table of
@@ -194,7 +201,7 @@ pub(crate) fn lookup(name: &[u8]) -> Option<FunctionId> {
 pub(crate) fn resolve(name: &[u8], span: Option<Span>) -> Result<FunctionId> {
     match lookup(name) {
         Some(id) => Ok(id),
-        None => Err(Error::new(FaultKind::Syntax, span, "unknown function")),
+        None => Err(Error::new(FaultKind::Syntax, span, text("unknown function"))),
     }
 }
 
