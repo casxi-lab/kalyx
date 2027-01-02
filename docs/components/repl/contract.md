@@ -401,6 +401,8 @@ repository checks must cover:
      [counts against](../session/contract.md#unified-storage-pool-and-dependency-closure-boundary)
      `max_nodes` and `max_storage_bytes` of every request, so a request can exceed
      them there and not without a session.
+     `what_a_session_holds_counts_against_every_request` in
+     `repl/tests/resources.rs` holds both to the same lines.
    - Requests whose outcome depends on `max_work`, the deadline or a cancellation.
      `Session::execute` charges one unit for the
      [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
