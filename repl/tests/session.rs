@@ -118,7 +118,7 @@ fn every_line_reads_as_the_fixture_says() {
         }
         rows += 1;
     }
-    assert_eq!(rows, 147);
+    assert_eq!(rows, 164);
 }
 
 #[test]
@@ -214,9 +214,17 @@ fn a_request_written_as_a_line_reads_back() {
         let variable = random.text(&["x", "y", "é", "-", ";", "\\", ":"], 2);
         let mut request = Request::new(known.name(), &variable, "");
         let mut parts = Vec::new();
+        // The input of a definition and of a call starts with the operation.
+        let named = ["fn", "call"].contains(&known.name());
+        let start = if named {
+            format!("{} ", known.name())
+        } else {
+            String::new()
+        };
         if known.reads_input() {
-            request.input = random.text(&PIECES, 8) + "x";
-            parts.push(escaped(&request.input));
+            let rest = random.text(&PIECES, 8) + "x";
+            parts.push(start.clone() + &escaped(&rest));
+            request.input = start + &rest;
         }
         let required = known.roles().iter().filter(|role| {
             matches!(
@@ -241,7 +249,10 @@ fn a_request_written_as_a_line_reads_back() {
         if let Some(name) = &name {
             line += &format!("let {name} = ");
         }
-        line += &format!("{} {}", known.name(), parts.join("; "));
+        if !named {
+            line += &format!("{} ", known.name());
+        }
+        line += &parts.join("; ");
         match read(line.as_bytes()) {
             Ok(Line::Run(found)) => {
                 assert_eq!((found.name, found.request), (name, request), "{line:?}")

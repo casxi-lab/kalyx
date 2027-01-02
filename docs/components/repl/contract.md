@@ -240,10 +240,11 @@ same cases, `tests/fixtures/startup_options.tsv`.
 
 Of the requests whose operation is in the dispatch table, which have every role
 that it requires and an input only when it reads one, and whose roles have the
-form above, without a line feed and without white space at their ends, three
+form above, without a line feed and without white space at their ends, four
 cannot be written: one whose operation reads an input that is empty, one with a
-form feed at an end of a text and outside a string, and one whose variable is
-empty though given, or holds white space.
+form feed at an end of a text and outside a string, one whose variable is
+empty though given, or holds white space, and one of `fn` or `call` whose input
+is not that word, then white space other than a line feed, and then more text.
 
 ### Front-end line forms
 
@@ -393,9 +394,6 @@ package and has no proof target or A3 upgrade planned. This contract has no
 
 - The [testing obligation](#testing-obligations) 4 and the planned part of 3 are
   not met yet; they are planned for release 0.3.
-- The reading of a line does not follow the rule for `fn` and `call` under
-  [Calculation](#reading-a-line) yet; that is planned for release 0.3. Until then the word
-  is written twice, as in `fn fn f(x) = x + 1` and `call call f(2)`.
 - CI runs on Linux alone. The branch of `kalyx repl` for other systems than Unix
   is neither compiled nor tested, nor is the crate `repl/` there.
 
