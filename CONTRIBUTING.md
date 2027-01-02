@@ -401,7 +401,15 @@ the methods of `f64` and `f32` that only `std` has. In a dependency the
 methods are found by name, also where they belong to another type or where no
 call from the library reaches them. Today every dependency is `core`, which
 `default-features = false` in `Cargo.toml` keeps so for the packages of
-numbers; `kalyx-symbols` checks what the compiled code calls.
+numbers.
+
+The list, and the rule that the library and its dependencies call no function
+of the platform math library, hold for a build in which no other package turns
+on the feature `std` of `num-bigint`, `num-integer`, `num-rational` or
+`num-traits`: Cargo builds a package once with the features that all its users
+ask for. `kalyx-symbols` checks only the build of this repository, so a
+program that uses kalyx has to check its own, for example with
+`cargo tree --edges features --invert num-traits`.
 
 The command fails when the library or a dependency uses a path below
 `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
@@ -413,10 +421,10 @@ argument; only the message of a panic, which the panic handler of `std`
 writes, is not covered. The command also fails when a file could go unread,
 which is when a macro declares a file module, or a dependency with `std` has
 an `include!` or a `#[path]` attribute, and when the export differs from the
-file, which `cargo xtask interfaces --write` brings up to date. A test of xtask makes the
-same comparison in `cargo xtask check`, so a change of the code, of a
-dependency or of an entry of `guard/std-paths.txt` that changes the list
-changes the file in the same pull request.
+file, which `cargo xtask interfaces --write` brings up to date. A test of
+xtask makes the same comparison in `cargo xtask check`, so a change of the
+code, of a dependency or of an entry of `guard/std-paths.txt` that changes the
+list changes the file in the same pull request.
 
 ## Proof fields
 
