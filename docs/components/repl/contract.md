@@ -370,9 +370,9 @@ test suites and the repository checks must cover:
    charge of a request, and a deadline that starts with each request on an
    injected clock. No test depends on when a signal arrives, and a test sends a
    signal only to a child of its own, by its process number.
-   `repl/tests/resources.rs` takes ten requests that read or change a session to
-   every charge and to both sides of their limits of work and storage, and
-   compares each run with the same requests on a `Session` of the library.
+   `repl/tests/resources.rs` takes ten requests, nine of which read or change the
+   session, to every charge and to both sides of their limits of work and storage,
+   and compares each run with the same requests on a `Session` of the library.
 3. **Interactive syntax and dispatch completeness.** `:get`, `:vars`, `:clear`,
    `:help` (matching `kalyx::command::operations()`), `:quit`, `:exit`, unknown
    `:meta` (exit `2`), top-level `let`, missing required operands on recognized
@@ -396,10 +396,13 @@ test suites and the repository checks must cover:
    - Requests that use the session, with their `committed` lines: those of an
      operation that needs a session, and those that read its names, assumptions or
      functions. The one-shot CLI has no session.
-   - Requests whose outcome depends on `max_work`. `Session::execute` charges one
-     unit for the [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
-     which the stateless `execute` does not, so such a request runs out of work
-     one unit earlier in a session. `repl/tests/resources.rs` compares them.
+   - Requests whose outcome depends on `max_work`, the deadline or a cancellation.
+     `Session::execute` charges one unit for the
+     [version of the session](../session/contract.md#execution-versioning-and-atomic-commit),
+     which the stateless `execute` does not, and every charge observes a
+     cancellation and the deadline before it checks `max_work`. So such a request
+     can end one charge earlier in a session, with another line.
+     `repl/tests/resources.rs` compares them.
 5. **Sequential replay (planned).** Sequential single-session replay of terminal
    session fixtures without modifying `vectors/` (using a test-only syntax adapter
    for updated grammar forms and recording explicit deferrals).

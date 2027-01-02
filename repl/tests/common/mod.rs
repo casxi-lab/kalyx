@@ -271,6 +271,16 @@ pub fn request(calculation: Calculation) -> Request {
     }
 }
 
+/// The line of `outcome` with its line feed: under `context`, the one of its
+/// request, and that of an error also where the limits leave no room for it.
+pub fn line_of(outcome: &Outcome, context: &mut Context) -> Option<String> {
+    let line = serialize(outcome, context).ok().or_else(|| {
+        let failed = outcome.result().is_err();
+        failed.then(|| serialize(outcome, &mut plain(Startup::default())).unwrap())
+    });
+    line.map(|line| String::from_utf8(line).unwrap())
+}
+
 /// A session of the library that takes the lines that the program takes, and
 /// what the program has to write for them by its contract. Each request runs
 /// in the context that `context` gives for its limits and its time.
@@ -312,14 +322,9 @@ impl<F: FnMut(Startup) -> Context> Library<F> {
         let mut context = (self.context)(calculation.changes.applied(&self.startup));
         let request = request(calculation).with_context_version(self.session.version());
         let outcome = self.session.execute(&request, &mut context);
-        let failed = outcome.result().is_err();
-        let line = serialize(&outcome, &mut context).ok().or_else(|| {
-            // An error has its line also where the limits leave no room for it.
-            failed.then(|| serialize(&outcome, &mut plain(Startup::default())).unwrap())
-        });
-        if let Some(line) = line {
-            let line = std::str::from_utf8(&line).unwrap();
+        if let Some(line) = line_of(&outcome, &mut context) {
             self.ran.out.push(line.strip_suffix('\n').unwrap().into());
+            let failed = outcome.result().is_err();
             self.ran.status = self.ran.status.max(failed.into());
         } else {
             let mut problem = "the result has no line: Ctrl-C, a limit or the deadline of the \

@@ -19,8 +19,10 @@ mod sessions;
 
 use std::slice::from_ref;
 
-use common::{Library, calculation, kind, plain, session};
+use common::{Library, calculation, cancelled_at, context, kind, line_of, plain, session};
 use kalyx::command::{operation, operations};
+use kalyx::context::{CancelFlag, MonotonicClock};
+use kalyx::execute;
 use kalyx_repl::options::Startup;
 use requests::{REQUESTS, request};
 use sessions::PAIRS;
@@ -352,7 +354,7 @@ fn every_line_asks_for_the_request_of_its_row() {
 enum Apart {
     /// The operation runs in a session alone.
     NeedsASession,
-    /// The outcome depends on `max_work`, and a session charges one unit more.
+    /// The outcome depends on `max_work`, and a session makes one charge more.
     CountsTheWork,
     /// The value has no line.
     HasNoLine,
@@ -446,6 +448,52 @@ fn a_request_whose_outcome_depends_on_the_work_is_compared_in_sessions_alone() {
     assert_eq!(found[..8], expected[..8]);
     assert_eq!(found[8..10], ["21", "Required(23)"]);
     assert_eq!(expected[8..10], ["20", "Required(22)"]);
+}
+
+// That first charge of a session also observes the deadline and a cancellation,
+// before any operand is read. The first charge without a session reads the
+// input, and its error has a place there.
+#[test]
+fn a_request_that_is_over_before_it_starts_has_another_line_in_a_session() {
+    const EVAL: &str = "eval 1 + 2";
+    let without = |line: &str, flag: CancelFlag| {
+        let found = calculation(line);
+        let startup = found.changes.applied(&Startup::default());
+        let clock = Box::new(MonotonicClock::new());
+        let mut context = context(startup, clock, Box::new(flag));
+        line_of(&execute(&found.request, &mut context), &mut context).unwrap()
+    };
+
+    let late = format!("--deadline 0s {EVAL}");
+    assert_answers(
+        &[&late],
+        "error\t0\t0\t0\tDeadlineExceeded\t-\t-\t-\t-\t-\tdeadline exceeded\n",
+    );
+    assert_eq!(
+        without(&late, CancelFlag::new()),
+        "error\t0\t0\t0\tDeadlineExceeded\t0..1\t-\t-\t-\t-\tdeadline exceeded\n"
+    );
+
+    let flag = CancelFlag::new();
+    flag.cancel();
+    let mut library = Library::new(Startup::default(), |startup| {
+        context(
+            startup,
+            Box::new(MonotonicClock::new()),
+            Box::new(flag.clone()),
+        )
+    });
+    library.take(EVAL);
+    let ran = cancelled_at(1, 1, EVAL);
+    assert_eq!(ran, library.ran);
+    assert_eq!(
+        ran.out,
+        ["error\t0\t0\t0\tCancelled\t-\t-\t-\t-\t-\tcomputation cancelled"]
+    );
+    assert_eq!(
+        without(EVAL, flag),
+        "error\t0\t0\t0\tCancelled\t0..1\t-\t-\t-\t-\tcomputation cancelled\n"
+    );
 }
 
 // There are no bytes to compare: no entry writes a line, and `tests/cli.rs`
