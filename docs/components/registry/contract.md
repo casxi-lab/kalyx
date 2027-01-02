@@ -1092,11 +1092,14 @@ loop shapes.
   the private function `text`, which builds the message and is one call of
   `String::from`. The target planned for the lookup is to be cut at `text`:
   the formal target `result-states` already declares `String::from`, and two
-  targets may not both reach one external item. The kind and the span of the
-  error stay in the translated code. The string literal of the message brings
-  a proof by `decide +kernel`, which adds no `_native` axiom. The names of the
-  records are zero-padded byte-string literals in a static table, the shape of
-  the qualification case `registry-records`.
+  targets may not both reach one external item
+  ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)).
+  The kind and the span of the error stay in the translated code. That `text`
+  makes only this call is established by review, not by a proof, and no test
+  reads the message. The string literal of the message brings a proof by
+  `decide +kernel`, which adds no `_native` axiom. The names of the records
+  are zero-padded byte-string literals in a static table, the shape of the
+  qualification case `registry-records`.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
