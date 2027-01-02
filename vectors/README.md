@@ -894,11 +894,11 @@ a session only the status is compared.
   with, and the [errors contract](../docs/components/errors/contract.md#kinds-of-the-earlier-implementation)
   gives the kind in kalyx.
 
-A table of the test, `KNOWN`, holds every difference with what kalyx gives now in
-the answer, the result state, the kind of an error, what is committed, how a line is
-written or read, the help, and the status of a session. The texts of errors and the
-last line of a session are not among them. The test fails when a row of the table
-does not differ or another row does:
+A table of the test, `KNOWN`, holds every difference with what kalyx gives now that
+the comparison finds, in the answer, the result state, the kind of an error, what is
+committed, how a line is written or read, the help, and the status of a session. The
+texts of errors and the last line of a session are not among them. The test fails
+when a row of the table does not differ or another row does:
 
 | Cause | Rows |
 | --- | --- |
@@ -906,7 +906,7 @@ does not differ or another row does:
 | `--work` without a number is a usage error of the line, with a diagnostic and no error line. | 1 line, 2 tests |
 | `fexpr` and `f-diff` keep `sqrt(x^2)` for a real `x`; `f-refine` gives `abs(x)`. | 4 lines |
 | The condition that a value is not zero is written with `!=`, as in `0*(1/x)` with `x != 0`. | 2 lines |
-| The series of `sin(x)/x` has no condition `x != 0`. | 1 line |
+| The series of `sin(x)/x` has no condition `x != 0` and no assumption that `x` is real. | 1 line |
 | The text of a function is written from its tree, in the syntax of kalyx. | 4 lines |
 | `call f` without parentheses is a syntax error, and not an error of the number of arguments. | 1 line |
 | The end points of a set are evaluated while they are read, so a name of the session in them is an `UnknownSymbol`; the replay writes the value of the name. | 1 line |
