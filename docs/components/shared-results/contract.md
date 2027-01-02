@@ -139,10 +139,10 @@ The types have these five operations:
   with `Truth::and` from `True`, as the collections of the earlier
   implementation fold it
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/tree.rs:345-380`).
-  The [three-valued equality of values](../value/contract.md#equality-of-atoms)
-  follows this rule. So an `Unknown`
-  from a three-valued equality is never promoted: one `Unknown` component
-  without a `False` one keeps the equality `Unknown`.
+  The [three-valued equality of values](../value/contract.md#unified-truth-system)
+  follows this rule. So an `Unknown` from a three-valued equality is never
+  promoted: one `Unknown` component without a `False` one keeps the equality
+  `Unknown`.
 - **Combining never raises the completeness.** A result made of parts, such as
   the union or the intersection of solution sets or the roots gathered from
   the factors of a product, is `Complete` exactly when every part is, so a

@@ -21,39 +21,39 @@ rules that every public interface follows. The limits and the charges belong
 to the [context](../context/contract.md), and the errors to the
 [errors and result states](../errors/contract.md).
 
-**Status.** Implemented in `src/number.rs` and `src/coefficient.rs`, at tier
-A0 (tested), with the integer kernel in `src/number/integer.rs`, the prime
-fields in `src/coefficient/prime.rs` and its child
+**Status.** The exact numbers are implemented in `src/number.rs`, at tier A0
+(tested), and the integer kernel in `src/number/integer.rs`, at tier A1 (tested
+with a written contract). The trait is implemented in `src/coefficient.rs`, the
+prime fields in `src/coefficient/prime.rs` and its child
 `src/coefficient/prime/traits.rs`, the simple algebraic number fields in
 `src/coefficient/number_field.rs` (with irreducibility certificates in
 `src/coefficient/certificate.rs`), the integers in
 `src/coefficient/integers.rs`, the residue rings in
-`src/coefficient/residue.rs` and the maps in `src/coefficient/maps.rs` at tier
-A1 (tested with a written contract); the trait is at tier A2 (specification
-checked). Its Lean specification, with those of the rationals, the prime
-fields, the integers, the residue rings, the maps and the number fields, is in
-`verification/Kalyx/Spec/Fields/`; its statements are registered and proved,
-as [requirements and statements](#requirements-and-statements) lists. The
-machine-word prime-field core in `src/coefficient/prime.rs` (`PrimeField::modulus`,
+`src/coefficient/residue.rs` and the maps in `src/coefficient/maps.rs`, all at
+tier A2 (specification checked). The Lean specification of the trait, with those
+of the rationals, the prime fields, the integers, the residue rings, the maps
+and the number fields, is in `verification/Kalyx/Spec/Fields/`; its statements
+are registered and proved, as [requirements and
+statements](#requirements-and-statements) lists. The machine-word prime-field
+core in `src/coefficient/prime.rs` (`PrimeField::modulus`,
 `PrimeResidue::value`, `PrimeField::add`, `PrimeField::sub`, `PrimeField::mul`,
 and `PrimeField::inverse`) is at tier A3 (implementation proved) under the
 registered formal proof target `prime-field` in `verification/targets.json`,
 with refinement statements and proofs in
 `verification/Kalyx/Statements/PrimeField/` and
 `verification/Kalyx/Proofs/PrimeField/Operations.lean`, and all statements
-recorded as proved in `verification/statements.json`. The
-first caller in the library is the [term core](../terms/contract.md), whose
-numbers, coefficients and constants are rationals; the
-[polynomials](../polynomials/contract.md) over $\mathbb{Q}$ reach their
-coefficients through the coefficient-field trait. The first production callers
-of the integer kernel are the GCD and the factorization of polynomials over
-$\mathbb{Q}$. Those of the prime fields are the multimodular GCD over
-$\mathbb{Q}$ and the Berlekamp factorization, and those of the integers, of the
-reduction of the rationals into a prime field and of the residue rings are,
-respectively, the primitive part of the GCD of polynomials over $\mathbb{Q}$,
-the multimodular GCD over $\mathbb{Q}$ and the Hensel lifting, all in release
-0.2. Chinese remaindering is planned for tier A2 in release 0.4, and the kernel
-has no A3 upgrade.
+recorded as proved in `verification/statements.json`. The first caller in the
+library is the [term core](../terms/contract.md), whose numbers, coefficients
+and constants are rationals; the [polynomials](../polynomials/contract.md) over
+$\mathbb{Q}$ reach their coefficients through the coefficient-field trait. The
+first production callers of the integer kernel are the GCD and the
+factorization of polynomials over $\mathbb{Q}$. Those of the prime fields are
+the multimodular GCD over $\mathbb{Q}$ and the Berlekamp factorization, and
+those of the integers, of the reduction of the rationals into a prime field and
+of the residue rings are, respectively, the primitive part of the GCD of
+polynomials over $\mathbb{Q}$, the multimodular GCD over $\mathbb{Q}$ and the
+Hensel lifting, all in release 0.2. Chinese remaindering is planned for tier A2
+in release 0.4, and the kernel has no A3 upgrade.
 
 ## Scope
 
@@ -1619,18 +1619,19 @@ no division or power method.
 their defining data only, not up to isomorphism: the integers have no parent
 value, a residue ring $\mathbb{Z}/n$ is determined by $n$, a prime field
 $\mathbb F_p$ by $p$, and a number field by its minimal polynomial and its
-selected complex embedding, as [FLD-R05](#fld-r05) states. The edges of the
-homomorphism graph of release 0.2 are the maps of [FLD-R11](#fld-r11), and its
-parallel paths commute: a ring homomorphism out of $\mathbb{Z}$ is unique, so
-the integers into $\mathbb F_p$ through the rationals agree with the map of the
-integers into $\mathbb F_p$, and the integers into a number field through the
-rationals agree with its `from_integer`. $\mathbb{Z}/p$ and $\mathbb F_p$ are
-different parents, joined by no edge; their values agree as [FLD-R15](#fld-r15)
-states.
+optional selected complex embedding, as [FLD-R05](#fld-r05) states. The edges
+of the homomorphism graph of release 0.2 are the maps of [FLD-R11](#fld-r11),
+and its parallel paths commute: a ring homomorphism out of $\mathbb{Z}$ is
+unique, so the integers into $\mathbb F_p$ through the rationals agree with the
+map of the integers into $\mathbb F_p$, and the integers into a number field
+through the rationals agree with its `from_integer`. $\mathbb{Z}/p$ and
+$\mathbb F_p$ are different parents, joined by no edge; their values agree as
+[FLD-R15](#fld-r15) states.
 
 - **Implemented here.** `same_parent` of `PrimeField` and of `ResidueRing`,
-  which compare the moduli, of `NumberField`, which compares minimal
-  polynomials deterministically without pointer identity, and of `Rationals`
+  which compare the moduli, of `NumberField`, which compares the selected
+  embeddings and the minimal polynomials deterministically without pointer
+  identity, and of `Rationals`
   and `Integers`, which have one parent each; the maps `IntegerEmbedding`,
   `RationalEmbedding` and `RationalReduction`.
 - **Evidence.** Positive, in `tests/coefficient.rs`:

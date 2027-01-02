@@ -23,17 +23,16 @@ trait and $\mathbb{Q}$ to the [exact numbers](../numbers/contract.md), and the
 terms to the [term core](../terms/contract.md).
 
 **Status.** Implemented in `src/polynomial.rs` and `src/polynomial/`, at tier
-A0 (tested), with the parts of release 0.2 at tier A1 (tested with a written
-contract): the polynomial ring as a coefficient ring, which
-[POL-R15](#pol-r15), [FLD-R05](#fld-r05) and [FLD-R20](#fld-r20) state, the
-maps of polynomials coefficient by coefficient, which [FLD-R11](#fld-r11)
-states, and division with remainder, the GCDs, modular powers and
-evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
-[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state. The polynomials, and the
-polynomial ring as a coefficient ring, are at tier A2 (specification checked).
-Their Lean specification is in
-`verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
-records the state of its statements, as
+A2 (specification checked) for the polynomials and for the polynomial ring as a
+coefficient ring, which [POL-R15](#pol-r15), [FLD-R05](#fld-r05) and
+[FLD-R20](#fld-r20) state, and at tier A1 (tested with a written contract) for
+the other parts of release 0.2: the maps of polynomials coefficient by
+coefficient, which [FLD-R11](#fld-r11) states, and division with remainder, the
+GCDs, modular powers and evaluation, which [FLD-R08](#fld-r08),
+[FLD-R09](#fld-r09) and [POL-R12](#pol-r12) to [POL-R14](#pol-r14) state. The
+Lean specification of the polynomials is in
+`verification/Kalyx/Spec/Polynomials/`, and
+`verification/statements.json` records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
 polynomials are written anew for kalyx after the design rules of the
 architecture: no code and no test is taken over from the earlier
@@ -46,40 +45,37 @@ specification of the earlier implementation. Their first caller in the
 library is the [command entry](../command/contract.md), with its operations
 `expand` and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
-states. The first production callers of the parts of release 0.2 are the GCD,
-the resultant and the Berlekamp factorization of polynomials over $\mathbb{Q}$,
-in that release.
+states. Among the first production callers of the parts of release 0.2 are the
+multimodular GCD, the square-free factorization and the Berlekamp factorization
+of polynomials over $\mathbb{Q}$, in that release.
 
 ## Scope
 
 - **Included.** The parent structure `PolynomialRing<K>` and the polynomial
   `Polynomial<K>`, generic over the coefficient ring, with `Rationals`, the
-  field $\mathbb{Q}$, as the default, and the prime fields `PrimeField` of
-  the [exact numbers](../numbers/contract.md#prime-fields) as the other
-  coefficient fields of the library, and the integers and the residue rings
-  as coefficient rings that are not fields; the constructor of a ring and its
-  accessors; zero, one, the variable $x$, constants, negation, sums,
+  field $\mathbb{Q}$, as the default, and the prime fields `PrimeField` and the
+  number fields `NumberField` of the [exact numbers](../numbers/contract.md) as
+  the other coefficient fields of the library, and the integers and the residue
+  rings as coefficient rings that are not fields; the constructor of a ring and
+  its accessors; zero, one, the variable $x$, constants, negation, sums,
   differences, products, powers by repeated squaring, the derivative and
   evaluation at an element of the coefficient ring, generic over the
   coefficient ring; division with remainder, the remainder alone, the monic
   form, the monic GCD, the extended GCD and modular powers, generic over the
   coefficient field, with the results `PolynomialDivision` and
   `PolynomialBezout`; the degree and the terms of a polynomial; the storage
-  cost; the implementation of `CoefficientRing` for `PolynomialRing<K>`,
-  whose `same_parent` compares the coefficient rings and the names of the
-  variables and whose `measure` is the storage cost; the map of a
-  polynomial along a `CoefficientMap`, coefficient by coefficient; and over
-  $\mathbb{Q}$ the expansion of a term into a polynomial, including
-  coefficients that cancel to 0, the conversion back to a term and the
-  derivative of a term; and the executable specification of the polynomials
-  (tier A2) in Lean, with its statements and the replays of its vectors, which
-  also states the shared algorithms over a coefficient field and evaluation.
+  cost; the implementation of `CoefficientRing` for `PolynomialRing<K>`, whose
+  `same_parent` compares the coefficient rings and the names of the variables
+  and whose `measure` is the storage cost; the map of a polynomial along a
+  `CoefficientMap`, coefficient by coefficient; and over $\mathbb{Q}$ the
+  expansion of a term into a polynomial, including coefficients that cancel to
+  0, the conversion back to a term and the derivative of a term; and the
+  executable specification of the polynomials (tier A2) in Lean, with its
+  statements and the replays of its vectors, which also states the shared
+  algorithms over a coefficient field and evaluation.
 - **Excluded, with their owners.**
   - Multivariate rings and monomial orders:
     [the multivariate polynomials](../multivariate/contract.md).
-  - The coefficient rings and fields other than $\mathbb{Q}$, $\mathbb F_p$,
-    the integers, the residue rings and the polynomial rings over them: the
-    coefficient fields of release 0.2.
   - A value that stores a ring together with a polynomial, and the check of
     such pairs, which fails with `VariableMismatch` when two rings differ:
     `ErasedPolynomial` of the [value model](../value/contract.md).
@@ -636,8 +632,9 @@ for the variable $x$ of the ring.
      merges as a sum otherwise; the total is a result and checked as one.
    - A call fails with `Fault(NotPolynomial)`, before its arguments, and so do
      a named constant and a condition: a constant is not a rational number
-     (`constants_are_not_polynomials`), and a condition is not a value. A call
-     is built by `Term::call`, as [POL-R05](#pol-r05) tests it.
+     (`constants_are_not_polynomials`), and a condition is not a value
+     (`conditions_are_not_polynomials`). A call is built by `Term::call`, as
+     [POL-R05](#pol-r05) tests it.
 4. **Cancellation.** Coefficients that cancel leave no term, so
    $(x + 1)^2 - x^2 - 2x - 1$, which the term core keeps as a sum of a
    constant and three monomials, expands to the zero polynomial.
