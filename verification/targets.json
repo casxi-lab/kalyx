@@ -2232,7 +2232,7 @@
     },
     {
       "name": "function-registry-lookup",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "RegistryLookup",
       "feature": null,
@@ -2432,7 +2432,7 @@
     },
     {
       "name": "function-registry-items",
-      "state": "planned",
+      "state": "formal",
       "budget": 1800,
       "module": "RegistryItems",
       "feature": null,
