@@ -58,7 +58,7 @@ the five carried A3 target components (1 targeted at release `0.3` and 24
 deferred to release `0.4`); `cargo xtask formal check` checks those tables,
 `open.json` (up to stage `0.4`), the A3 coverage ratchet (`inventory::RATCHET`),
 and the target, lane, shard, waiver, axiom, derived-item and survivor
-registries, passing with 0 problems (27 files, 292 functions, 326 derived, 25
+registries, passing with 0 problems (27 files, 293 functions, 326 derived, 25
 open). Before these counts its report names, for each formal target with
 functions in `unclosed`, those functions, about which the target has no theorem,
 and after them each list of [source mutants](#source-mutants) that does not
@@ -153,7 +153,7 @@ and planned foundations beyond release `0.3`.
 
 `verification/open.json` holds **25** open obligations, in the contracts of four
 of the five carried A3 target components (`cargo xtask formal check` reports
-`27 files, 292 functions, 326 derived, 25 open` and `0 problems`):
+`27 files, 293 functions, 326 derived, 25 open` and `0 problems`):
 **1** targeted at release `0.3` and **24** deferred to release `0.4`.
 
 | Contract | Total | Stage `0.3` | Stage `0.4` | Scope breakdown |
