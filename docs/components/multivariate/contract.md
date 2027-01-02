@@ -38,11 +38,11 @@ specification is written anew for kalyx; the strict orders of `grevlex` and
 of the block orders, as well as `Monomial::cmp` and its six comparison helper
 functions in `src/multivariate/order.rs`, are taken over from the earlier
 implementation, as [PORTING](../../../PORTING.md) records. The first production
-caller for `lex`, `grlex`, `grevlex` and multivariate rings is planned to be
-multivariate GCD and factorization over $\mathbb{Q}$, in release 0.2; block
-elimination orders are the second [exception](../../architecture.md#components)
-in the architecture, with their first production caller in ideals and
-polynomial systems in release 0.4.
+callers of `lex`, `grlex`, `grevlex` and multivariate rings are the multivariate
+GCD and factorization over $\mathbb{Q}$, in release 0.2; block elimination
+orders are the second [exception](../../architecture.md#components) in the
+architecture, with their first production caller in ideals and polynomial
+systems in release 0.4.
 
 ## Scope
 

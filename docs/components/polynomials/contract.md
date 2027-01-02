@@ -29,8 +29,9 @@ contract): the polynomial ring as a coefficient ring, which
 maps of polynomials coefficient by coefficient, which [FLD-R11](#fld-r11)
 states, and division with remainder, the GCDs, modular powers and
 evaluation, which [FLD-R08](#fld-r08), [FLD-R09](#fld-r09) and
-[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state. The polynomials are planned
-for tier A2 in release 0.2. Their Lean specification is in
+[POL-R12](#pol-r12) to [POL-R14](#pol-r14) state. The polynomials, and the
+polynomial ring as a coefficient ring, are at tier A2 (specification checked).
+Their Lean specification is in
 `verification/Kalyx/Spec/Polynomials/`, and `verification/statements.json`
 records the state of its statements, as
 [requirements and statements](#requirements-and-statements) lists. The
@@ -45,9 +46,9 @@ specification of the earlier implementation. Their first caller in the
 library is the [command entry](../command/contract.md), with its operations
 `expand` and `diff`, which
 [expansion and differentiation of a request](#expansion-and-differentiation-of-a-request)
-states. The parts of release 0.2 have no caller in the library yet: their
-first production callers are planned to be the GCD, the resultant and the
-Berlekamp factorization of polynomials over $\mathbb{Q}$, in release 0.2.
+states. The first production callers of the parts of release 0.2 are the GCD,
+the resultant and the Berlekamp factorization of polynomials over $\mathbb{Q}$,
+in that release.
 
 ## Scope
 
@@ -634,11 +635,9 @@ for the variable $x$ of the ring.
      product when all its degrees lie above the degree of the total, and
      merges as a sum otherwise; the total is a result and checked as one.
    - A call fails with `Fault(NotPolynomial)`, before its arguments, and so do
-     a named constant, which the term core builds, and a condition, which it
-     plans for release 0.2: a constant is not a rational number, and a
-     condition is not a value (`constants_are_not_polynomials`). A call is
-     built by `Term::call`, as [POL-R05](#pol-r05) tests it; no term of this
-     release is a condition.
+     a named constant and a condition: a constant is not a rational number
+     (`constants_are_not_polynomials`), and a condition is not a value. A call
+     is built by `Term::call`, as [POL-R05](#pol-r05) tests it.
 4. **Cancellation.** Coefficients that cancel leave no term, so
    $(x + 1)^2 - x^2 - 2x - 1$, which the term core keeps as a sum of a
    constant and three monomials, expands to the zero polynomial.
@@ -1031,9 +1030,8 @@ checked against the receiving context.
 [expansion](#expansion) states: numbers, the variable, sums, products and
 nonnegative powers; coefficients that cancel leave no term; another symbol
 fails with `UnknownSymbol`, and a negative power whose base holds the variable,
-the witnesses included, with `NotPolynomial`. A named constant, which the term
-core builds, and the conditions that it plans for release 0.2 fail with
-`NotPolynomial`, as a call does.
+the witnesses included, with `NotPolynomial`. A named constant and a condition
+fail with `NotPolynomial`, as a call does.
 
 - **Implemented here.** `src/polynomial/expansion.rs`.
 - **Evidence.** Positive: `terms_expand_into_their_polynomials`. Negative:
@@ -1703,7 +1701,7 @@ of their operands.
 
 ## Extractability
 
-The polynomials are planned for tier A2 in release 0.2. They are written in
+The polynomials are at tier A2 (specification checked). They are written in
 the style of the provable subset of Rust that the term core follows, the krepi
 convention on the provable subset, so that they can join a proof target
 without a rewrite; no proof target is registered for them yet, and none of

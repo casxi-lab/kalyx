@@ -82,7 +82,7 @@ that take their operands by value and return the result itself, not a
   which does not mean that there is nothing to find. There is no variant for
   "everything": a request whose answer would be every point, such as the
   roots of the zero polynomial, is a request failure of its own entry; the
-  root lists, planned for release 0.2, are to fail it with `OutsideDomain`.
+  root lists fail it with `OutsideDomain`.
 - **Guarantee.** `Exact`: an exact mathematical value with no approximation
   error. `Certified`: a numerical value backed by a verified error bound or
   enclosure (such as a rigorous interval or complex ball). `Estimated`: a
@@ -139,8 +139,8 @@ The types have these five operations:
   with `Truth::and` from `True`, as the collections of the earlier
   implementation fold it
   (`cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/collection/tree.rs:345-380`).
-  The component that brings a three-valued equality follows this rule and
-  refers to it here; no three-valued equality exists yet. So an `Unknown`
+  The [three-valued equality of values](../value/contract.md#equality-of-atoms)
+  follows this rule. So an `Unknown`
   from a three-valued equality is never promoted: one `Unknown` component
   without a `False` one keeps the equality `Unknown`.
 - **Combining never raises the completeness.** A result made of parts, such as

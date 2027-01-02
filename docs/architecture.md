@@ -30,9 +30,11 @@ crate-internal function registry with the records of the eleven functions of
 function expressions, the crate-internal elimination skeleton, the assumption
 system, function values (including local normalization, substitution,
 differentiation and Taylor/Laurent series), real root isolation and algebraic
-numbers, real sets and univariate rational inequalities, the command entry
-with its [output lines](semantics.md#output-lines), the session environment in
-part, user functions and programs, the command-line
+numbers, real sets and univariate rational inequalities, the numerical kernel
+with its evaluation framework, the binary64 scalars, the value model with
+collection values and iterators, the stable value encoding, random streams, the
+command entry with its [output lines](semantics.md#output-lines), the session
+environment, user functions and programs, dependency extraction, the command-line
 program `kalyx`, the interactive session `kalyx-repl`, the repository checks,
 and the [formal verification](formal-verification.md)
 tooling with four A2 (specification-checked) specifications (coefficient fields,
@@ -54,11 +56,16 @@ skeleton](components/elimination/contract.md),
 [functions](components/functions/contract.md),
 [real roots and algebraic numbers](components/real-roots/contract.md),
 [real sets](components/real-sets/contract.md),
+[numerical kernel](components/numerical/contract.md),
 [binary64 scalars](components/binary64/contract.md), [value
-model](components/value/contract.md), [session
+model](components/value/contract.md), [value
+encoding](components/encoding/contract.md), [random
+streams](components/random-stream/contract.md), [session
 environment](components/session/contract.md), [interactive
 session](components/repl/contract.md), [user functions and
-programs](components/program/contract.md), [command
+programs](components/program/contract.md), [dependency
+extraction](components/dependencies/contract.md), [command-line
+program](components/cli/contract.md), [command
 entry](components/command/contract.md), co-signed with krepi). The code of
 kalyx that is proved at tier A3 is that of the formal targets of
 `verification/targets.json`
@@ -176,8 +183,9 @@ exceptions are listed here:
 
 ### Later foundations
 
-These foundations are planned for later releases. Their tiers are filled in
-when each release is planned, except where the plan already fixes them.
+The foundations of releases 0.2 and 0.3 are implemented, as their rows state.
+Those of later releases are planned: their tiers are filled in when each release
+is planned, except where the plan already fixes them.
 
 | Component | Release | Tier / planned tiers | First production caller |
 | --- | --- | --- | --- |
@@ -193,10 +201,10 @@ when each release is planned, except where the plan already fixes them.
 | Real root isolation and algebraic numbers (`real_roots`; implemented, [contract](components/real-roots/contract.md)) | 0.2 | A1; no A3 upgrade | real and complex algebraic numbers (implemented in `real_roots` and the command entry), real sets and inequalities (implemented in `real_sets` and the command entry, [contract](components/real-sets/contract.md)), 0.2 |
 | Assumption system (`assumptions`; implemented, [contract](components/assumptions/contract.md)) | 0.2 | A1; no A3 upgrade | the local normalization and assumption queries of function expressions (implemented in `functions` and `f-refine`/`ask`/`f-ask`), 0.2 |
 | Numerical kernel and evaluation framework: rational-endpoint intervals, complex balls, summation, elementary kernels, evaluation target trait, numeric result types, and one precision driver (`numerical`; implemented, [contract](components/numerical/contract.md)) | 0.3 | A2 for inclusion (kernel); A1 for the evaluation framework; A3 upgrade in 0.3 for the series summer and the series kernels `exp`, `log`, `atan` and `pi`, proved under the formal targets `series-summer` and `series-kernels`, with the behaviour of the functions that the extraction cuts as a premise for the kernels | the numerical evaluation entries `precision`, `ball`, `round` and `approx`, 0.3 |
-| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and controlled iteration (ranges, counts, repeated values, lists, maps and filters by a user function, zips and enumerations as values, with their checked construction, equality, display, steps and materialization) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text | the list of names that `session-vars` returns (implemented in the command entry); the collection commands and the commands of iterators (implemented), 0.3 |
+| Collection values and controlled iteration: strings, lists, tuples, records and maps with typed keys, their checked construction, accessors, equalities, storage costs, operations and display, and controlled iteration (ranges, counts, repeated values, lists, maps and filters by a user function, zips and enumerations as values, with their checked construction, equality, display, steps and materialization) (`value`; implemented, [contract](components/value/contract.md#collection-values)); the values of their [literals](components/syntax/contract.md#the-values-of-literals), which `parse_literal` reads (implemented) | 0.3 | A1; A3 upgrade in 0.3 for the collection tree and text, proved for 10 functions under the formal target `collection-tree-text`, with the behaviour of the functions that the extraction leaves without a body, and of those that an item or a key supplies, as a premise | the list of names that `session-vars` returns (implemented in the command entry); the collection commands and the commands of iterators (implemented), 0.3 |
 | Value model: extensible value-kind registry, reserved future slots, closed five-ring erased polynomials, unified truth helpers, finite binary64 scalar values, and cached-cost runtime values (`value`; implemented, [contract](components/value/contract.md)) | 0.3 | A2 (specification checked); no A3 upgrade | every value kind of 0.1 to 0.3; the bindings of the session environment (implemented in `session` and `command`), 0.3 |
 | binary64 scalars: format and bit operations, error-free transformations, directed rounding, positive normalization, outward-rounded intervals, double-double arithmetic, reproducible elementary functions, and rational conversions (`binary64`; implemented, [contract](components/binary64/contract.md)) | 0.3 | A1 (A3 upgrades in 0.3 for four scalar cores: format/EFT, positive normalization and directed/interval, proved for 42 functions under the formal targets `binary64-eft`, `binary64-positive-normalization`, `binary64-directed` and `binary64-interval`, with the behaviour of the functions that the extraction leaves without a body as a premise for the functions that reach them; double-double, planned; A1 for reproducible elementary functions and rational conversions) | the calculator job of krepi, built from the 0.3 release, which runs bit-exact scalar fixtures |
-| Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, with the public functions `encode_value`, `decode_value`, `value_digest` and `compute_cache_key`, and `digest`, crate-internal; implemented for every value kind that the library registers, [contract](components/encoding/contract.md)) | 0.3 | A2 | the operations `encode-value`, `decode-value` and `value-digest` (implemented in the command entry); the cache key (implemented), 0.3 |
+| Stable value encoding and digests: canonical binary carrier, strict decoder, stored-value framing, shared enum codes and SHA-256 content digests (`encoding`, with the public functions `encode_value`, `decode_value`, `value_digest` and `compute_cache_key`, and `digest`, crate-internal; implemented for every value kind that the library registers, [contract](components/encoding/contract.md)) | 0.3 | A2 (specification checked) for the encoding of values; A1 for the cache key; no A3 upgrade | the operations `encode-value`, `decode-value` and `value-digest` (implemented in the command entry); the cache key (implemented), 0.3 |
 | Reproducible random streams: the in-crate ChaCha20 generator, streams from seeds and keys, forks, their display, uniform integers and permutations (`random`; implemented, [contract](components/random-stream/contract.md)) | 0.3 | A1 (wire encoding at A2 in `encoding`); no A3 upgrade | the operations `rand-stream`, `rand-fork`, `rand-int` and `rand-permute` (implemented in the command entry), 0.3 |
 | Session environment (`session`; implemented for bindings that hold a value of any kind that an operation returns and for the session-scoped assumptions, with `session-set`, `session-get`, `session-vars`, `session-clear`, `assume`, `assumptions`, `fn`, `call` and `series-coeff`, [contract](components/session/contract.md)) | 0.3 | A1; no A3 upgrade | stateful session execution, the one-shot CLI metadata and the standalone REPL, 0.3 |
 | User functions and programs (`program`; implemented for the compiled units, which the parser returns, for the values of functions and programs with their display and encoding, for defining, calling and running them with `program`, `fn` and `call`, for their calls in the operands of a session, and, crate-internal, for the free names of the units, [contract](components/program/contract.md)) | 0.3 | A1; no A3 upgrade | compiled expressions, `fn`/`call` and program blocks in sessions, 0.3 |
@@ -216,9 +224,7 @@ constants $\pi$ and $i$, real and complex algebraic constants, symbols,
 registered and formal calls, powers, products, sums and conditions; its
 [contract](components/terms/contract.md) writes the rules of these kinds out as
 invariants, with the display grammar, the charges and the tests. The subsection
-[constants](#constants) and the parts of the other subsections that are marked
-as planned state the design
-rules that their code follows when it lands.
+[constants](#constants) states the design rules that their code follows.
 
 ### One shared immutable tree
 
@@ -520,11 +526,11 @@ symbols in $v_1, \ldots, v_k$ evaluated in the outer scope.
 the [function registry](components/registry/contract.md)), the conditions, the
 rule of `piecewise`, the formal calls, the checks of their arguments, and the
 powers of roots and of $i$. The row of an argument `undefined` has no case,
-since `undefined` is not a term. Planned: with the
-[function values](#function-values), the conditions that the table leaves to
-the function value and the failure of a function value that the examples name. The [contract of the term
-core](components/terms/contract.md#the-call-constructor) fixes the rules
-below once, with their charges.
+since `undefined` is not a term. The [function values](#function-values)
+implement the conditions that the table leaves to them, and the failure of a
+function value that the examples name. The [contract of the term
+core](components/terms/contract.md#the-call-constructor) fixes the rules below
+once, with their charges.
 
 A rule $L \to R$ is eligible for the call constructor, or for the term core
 with a call head or a constant as its trigger, exactly when
@@ -719,7 +725,7 @@ constants; otherwise $i \cdot i$ would change from $i^2$ to $-1$, and the rank
 of `pi` from 2 to 1. Later constant names are taken only from the reserved
 names or from spellings that are errors in 0.1.
 
-As planned, `undefined` is neither a constant nor a term, and it has no
+`undefined` is neither a constant nor a term, and it has no
 rank. It is accepted only as a branch of `piecewise`, and building the
 function value [removes it](#branches), so the condition is the one record of
 where a function value is undefined, and the term core needs no rule for a
@@ -728,7 +734,7 @@ an operand, or where removing it leaves a false condition, it fails with
 `OutsideDomain`. The head names `piecewise`, `derivative` and `substitute`
 are reserved for the special forms of the [call nodes](#call-nodes).
 
-**Words by position** (planned). An identifier that is valid in 0.1 is a
+**Words by position.** An identifier that is valid in 0.1 is a
 symbol in every value position, in 0.2 and in every later release. A word
 takes a new meaning only where 0.1 fails: where `(` follows it, under a new
 [start symbol](#one-grammar-read-by-role), or in an argument position of a
@@ -2342,10 +2348,10 @@ pub enum MathState {
 }
 ```
 
-All five states exist from 0.1, though no public entry of 0.1 produces one
-yet. Inside the library, a method that stops with a state carries it to its
-boundary, where it becomes `Settled::State`; there is no conversion from a
-state to an `Error`, or back.
+All five states exist from 0.1, though no public entry of 0.1 produces one;
+entries of later releases do. Inside the library, a method that stops with a
+state carries it to its boundary, where it becomes `Settled::State`; there is
+no conversion from a state to an `Error`, or back.
 
 ### Request failures and faults
 
