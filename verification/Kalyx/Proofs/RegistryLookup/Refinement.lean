@@ -10,13 +10,20 @@ import Mathlib.Util.CountHeartbeats
 One theorem for each registered statement of
 `Kalyx.Statements.RegistryLookup.Refinement`, whose type is exactly that statement.
 
-Each of the theorems about `named`, `lookup`, `resolve` and `record` unfolds that
-function itself, with its loop and with the table of the records where the
-function reads it, and uses the theorem of the function that it calls. The
-invariant of a loop and the comparison of the table stand inside the theorem, so
-an edit of the source fails in the theorem of the edited function. The lemmas
-beside them speak of the library of Aeneas and of the readings, and of no
-translated function. Mathlib is imported so that the gate counts the heartbeats
+Each of `namedRefines`, `lookupRefines`, `resolveRefines` and `recordRefines`
+unfolds its function itself, with its loop if it has one, and uses the theorem of
+another of the four functions where it calls one. `lookupRefines` and
+`recordRefines` also compare the table of the records with the specification, and
+`resolveRefines` also unfolds `Error::new`. The invariant of a loop and the
+comparison of the table stand inside the theorem. So an edit of the body of one of
+the four functions that makes it break its statement fails in the theorem about
+that function, and an edit that changes a value of the table fails in
+`lookupRefines` and `recordRefines`. An edit of the text of the message, or of the
+body of the private function `text`, which the translation leaves out, fails in no
+theorem. Without the call of `text` in `resolve` the statements would not compile.
+
+The lemmas beside them speak of the library of Aeneas and of the readings, and of
+no translated function. Mathlib is imported so that the gate counts the heartbeats
 of each theorem.
 -/
 

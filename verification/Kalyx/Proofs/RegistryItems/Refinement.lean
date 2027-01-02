@@ -10,14 +10,20 @@ import Mathlib.Util.CountHeartbeats
 One theorem for each registered statement of
 `Kalyx.Statements.RegistryItems.Refinement`, whose type is exactly that statement.
 
-The first sections prove that the readings lose nothing: each enumeration is
-undone by the function that is written in the lemma about it, and the labels of
-a record give back its 39 fields. The theorems about `items` and `identity` each
-unfold that function and its static table, and compare every record and every
-entry by evaluation; no lemma beside them speaks of the function or of the table,
-so an edit of the source fails in the theorem of the edited function. What is
-said of the whole table follows from the two. Mathlib is imported so that the gate
-counts the heartbeats of each theorem.
+The first sections prove that the readings lose nothing. Each enumeration of a
+filled slot is undone by the function that is written in the lemma about it, and
+that of an exempt slot has one constructor. The identifiers of the records are
+undone by `idOf` of the statements, and the three enumerations of the identity
+list each by a definition beside the lemma. So the labels of a record give back
+its 39 fields.
+
+Each of `itemsRefine` and `identityRefines` unfolds its function, and compares
+every record, or every entry, of its static table with the specification by
+evaluation. No lemma beside them speaks of a translated function or of a table, so
+an edit of the body of one of the two functions that makes it break its statement,
+and an edit that changes a value of its table, fail in the theorem about that
+function. What is said of the whole table follows from the two. Mathlib is imported
+so that the gate counts the heartbeats of each theorem.
 -/
 
 open Aeneas
