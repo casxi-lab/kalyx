@@ -996,9 +996,9 @@ statement of its own, and neither counts as proved.
   must fail on it: for the lookup those of `RecordRefines` (7), `NamedRefines`
   (3), `LookupRefines` (1) and `ResolveRefines` (1), and for the items those of
   `ItemsRefine` (19) and `IdentityRefines` (1). The gate runs each of them
-  with its target. The edits that `cargo xtask formal mutants` makes of its own
-  are others ([source mutants](../../formal-verification.md#source-mutants)), and
-  that command has not run on these two targets.
+  with its target. `cargo xtask formal mutants` makes edits of its own
+  ([source mutants](../../formal-verification.md#source-mutants)); it has not run
+  on these two targets.
 
 ## Deviations of the earlier implementation
 
@@ -1147,8 +1147,8 @@ with a test that rejects it:
    context, and looks up one registered and one unregistered name through
    them.
 8. **Independent evidence.** No test computes a function in binary64
-   arithmetic or with the platform's mathematics library, and no test
-   asserts the message of an error.
+   arithmetic or with the platform's mathematics library, and no test in
+   `src/registry/tests.rs` asserts the message of an error.
 
 ## Extractability
 
@@ -1223,8 +1223,8 @@ None. The functions `named`, `lookup`, `resolve`, `record`, `items` and
 `function-registry-lookup` and `function-registry-items` of
 `verification/targets.json`. That `text`, the one other function of the file,
 returns normally, and that it is one call of `String::from`, is trusted after
-review, not proved; so that `resolve` returns for a name that the registry does
-not hold rests on this trust, as
+review, not proved. That `resolve` returns for a name that the registry does not
+hold therefore rests on this trust, as
 [Refinement of the lookup and the items](#refinement-of-the-lookup-and-the-items)
 states.
 
