@@ -1,18 +1,28 @@
 # The interfaces of the standard library that the library kalyx and the
-# packages that it needs use outside tests and build scripts.
+# packages that it needs name outside tests and build scripts.
 #
 # `cargo xtask interfaces` exports the list, and a test of xtask fails when it
 # differs, so a change of an interface or of a dependency changes this file in
 # the same change; `cargo xtask interfaces --write` writes it. The program
-# src/main.rs and the interactive session in repl/ are not read.
+# src/main.rs and the interactive session in repl/ are not read. The list
+# covers every target and the code behind features that are off.
+#
+# It takes for granted that a host has all of `core`, `alloc` and the prelude:
+# names used without a path, such as `String` and `format!`, and paths of
+# `core` and `alloc` are not in it.
 #
 # `package <name> core`: neither the package nor one that it needs loads
-# `std`, so it can use no interface that `core` and `alloc` lack.
+# `std`, so it uses nothing of the standard library beyond `core` and `alloc`.
+# It can still declare functions of the C library, as `libc` does.
 # `package <name> std`: the package is read for the lines below.
-# `listed <entry> <packages>`: an entry of guard/std-paths.txt that permits
-# what the packages use.
-# `unlisted <interface> <packages>`: an interface that no entry permits. In a
-# dependency, a method of `f64` is found by its name alone.
+# `listed <entry> <packages>`: an entry of guard/std-paths.txt, the allow list
+# for the code of the library, that covers what the packages use. The entry
+# can be wider than the use.
+# `unlisted <interface> <packages>`: an interface that only dependencies use
+# and that the allow list does not hold, which is no error.
+#
+# `f64::<name>` stands for the method of `f32` as well. In a dependency it is
+# found by its name, so a method of another type with that name counts too.
 
 package block-buffer core
 package cfg-if core
@@ -50,6 +60,7 @@ listed std::sync::atomic::AtomicBool kalyx
 listed std::sync::atomic::Ordering kalyx
 listed std::time::Instant kalyx
 listed std::vec kalyx
+unlisted f64::abs_sub num-traits
 unlisted f64::acos num-traits
 unlisted f64::acosh num-traits
 unlisted f64::asin num-traits

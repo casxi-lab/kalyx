@@ -94,7 +94,10 @@ which CI does not accept; `--help` lists all options):
    `guard` step additionally catches trait-path forms (`Float::*`,
    `FloatCore::*`, `Real::*`, `MulAdd::*`, `::mul_add`) in non-test code;
 2. `debug` lane (segment 2):
-   - `test` (`cargo test --workspace --locked`) in the `xtask` workspace;
+   - `test` (`cargo test --workspace --locked`) in the `xtask` workspace, which
+     also compares the
+     [standard library interfaces](#standard-library-interfaces) with their
+     list and for that reads the sources of the dependencies;
    - `kalyx-allocation`: `cargo fmt --all --check`, `cargo clippy
      --all-targets --locked` with warnings as errors, `cargo test --locked`,
      which tests the verdict of the check on the runs that it rejects, and
@@ -378,28 +381,40 @@ event until the label is removed and added again.
 ### Standard library interfaces
 
 `cargo xtask interfaces` exports the interfaces of the standard library that
-the library and its dependencies use, and compares them with
-[api/std-interfaces.txt](api/std-interfaces.txt). A host that provides the
-standard library itself reads from that file what the library needs. The
-command reads the non-test code of the library from `src/lib.rs` on, without
-the program `src/main.rs` and the interactive session, and of every package
-that `cargo metadata` resolves for it outside tests and build scripts. A
-package that is `#![no_std]`, has no `extern crate std` that its features
-compile, and needs no package that does, is listed as `core` and has no
-interface in the list: the compiler loads no `std` for it. For every other
-package, the list holds the paths of `std`, each as the entry of
-`guard/std-paths.txt` that permits it or, where none does, as written; the
-macros that only `std` has; and the methods of `f64` that only `std` has,
-which in a dependency are found by name.
+the library and its dependencies name, and compares them with
+[api/std-interfaces.txt](api/std-interfaces.txt). A host that brings its own
+standard library reads from that file which paths, macros and `f64` methods of
+`std` it has to provide, beside all of `core`, `alloc` and the prelude, which
+the list takes for granted. Of the `std` paths listed today, only
+`std::time::Instant` is more than a re-export of `core` or `alloc`.
+
+The command reads the non-test code of the library from `src/lib.rs` on,
+without the program `src/main.rs` and the interactive session, and of every
+package that `cargo metadata` resolves for it outside tests and build scripts,
+on any target. A package is listed as `core` when it is `#![no_std]`, its
+features compile no `extern crate std`, and it needs no package that loads
+`std`. The compiler then loads no `std` for it, and it has no interface in the
+list. For every other package, the list holds the paths of `std`, each as the
+entry of `guard/std-paths.txt` that permits it or, where none does, as
+written, and the methods of `f64` and `f32` that only `std` has. In a
+dependency these are found by name, also where they belong to another type or
+where no call from the library reaches them; the
+[session contract](docs/components/session/contract.md#current-deviations)
+states which functions of the platform math library the program does call.
 
 The command fails when the library or a dependency uses a path below
 `std::env`, `std::fs`, `std::io`, `std::net`, `std::os`, `std::process` or
-`std::thread`, one of the names that the guard denies, such as `HashMap`, or a
-macro that prints. So the library itself writes no output and reads no
-argument. It also fails when the export differs from the file, which
+`std::thread`, one of the names and paths that the guard denies, such as
+`HashMap`, a macro that prints, or all of `std` at once, as through a glob. So
+the library itself writes no output and reads no argument; only the message of
+a panic, which the panic handler of `std` writes, is not covered. The command
+also fails when a dependency with `std` has an `include!`, a `#[path]`
+attribute or a file module declared in a macro, since a file could then go
+unread, and when the export differs from the file, which
 `cargo xtask interfaces --write` brings up to date. A test of xtask makes the
-same comparison in `cargo xtask check`, so a change of the code or of a
-dependency that changes the interfaces changes the file in the same commit.
+same comparison in `cargo xtask check`, so a change of the code, of a
+dependency or of an entry of `guard/std-paths.txt` that changes the list
+changes the file in the same pull request.
 
 ## Proof fields
 

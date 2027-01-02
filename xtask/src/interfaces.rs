@@ -13,8 +13,9 @@
 //! same holds for every package that it needs. The compiler then loads no
 //! `std` for it, so neither a path of `std` nor a method of `f64` that only
 //! `std` has, such as `log2`, can compile in it, and its code is not read
-//! further. A condition that the command cannot decide, such as one on the
-//! target, counts as met.
+//! further. Where the command cannot decide a condition, such as one on the
+//! target, it takes the package to load `std`. A file that a build script
+//! generates is not read.
 //!
 //! # Packages with `std`
 //!
@@ -23,17 +24,27 @@
 //!
 //! - the paths that start with `std`, and in the library `f64::mul_add` and
 //!   `f64::sqrt`, as the guard step reads them ([`scan`]);
-//! - the macros that only `std` has ([`MACROS`]);
+//! - the macros that only `std` has and that need no path ([`MACROS`] and
+//!   those that detect features of the processor);
 //! - in a dependency, the floating-point methods that only `std` has
 //!   ([`METHODS`]), called as `.name` or named as `::name`. They are found by
-//!   name, so a method of the same name on another type counts too. In the
-//!   library, Clippy's `disallowed-methods` rejects them by type.
+//!   name, so a method of the same name on another type counts too, and
+//!   `f64::name` stands for the method of `f32` as well. In the library they
+//!   are not looked for by name, since its exact types have methods of these
+//!   names: Clippy's `disallowed-methods` rejects those of `f64` by type,
+//!   all but `sqrt`, which the guard step reads in
+//!   `src/binary64/primitive.rs`.
 //!
 //! An interface that neither the library nor a dependency may use fails the
-//! command, also with `--write`: the modules of `std` in [`DENIED`], which
-//! reach the process, its streams, files, the network and threads, the names
-//! that the guard step denies to the package ([`scan::NAMES`]), and the
-//! macros of [`MACROS`].
+//! command, also with `--write` ([`denied`]): the modules of `std` in
+//! [`DENIED`], which reach the process, its streams, files, the network and
+//! threads; the names and paths that the guard step denies to the package,
+//! a name in a dependency wherever it stands; the macros of [`MACROS`]; and
+//! `std` as a whole, under another name, in a glob or re-exported, since what
+//! is used through it cannot be seen. So does a dependency with `std` whose
+//! files the command may not all read: one with `include!`, a `#[path]`
+//! attribute or a file module declared in a macro. The guard step rejects
+//! these in the library.
 //!
 //! Code behind a feature that is off is read like the rest. A path that the
 //! allow list of the guard step permits is listed as the entry that permits
@@ -60,23 +71,34 @@ pub const LIST: &str = "api/std-interfaces.txt";
 /// The head of [`LIST`].
 const HEAD: &str = "\
 # The interfaces of the standard library that the library kalyx and the
-# packages that it needs use outside tests and build scripts.
+# packages that it needs name outside tests and build scripts.
 #
 # `cargo xtask interfaces` exports the list, and a test of xtask fails when it
 # differs, so a change of an interface or of a dependency changes this file in
 # the same change; `cargo xtask interfaces --write` writes it. The program
-# src/main.rs and the interactive session in repl/ are not read.
+# src/main.rs and the interactive session in repl/ are not read. The list
+# covers every target and the code behind features that are off.
+#
+# It takes for granted that a host has all of `core`, `alloc` and the prelude:
+# names used without a path, such as `String` and `format!`, and paths of
+# `core` and `alloc` are not in it.
 #
 # `package <name> core`: neither the package nor one that it needs loads
-# `std`, so it can use no interface that `core` and `alloc` lack.
+# `std`, so it uses nothing of the standard library beyond `core` and `alloc`.
+# It can still declare functions of the C library, as `libc` does.
 # `package <name> std`: the package is read for the lines below.
-# `listed <entry> <packages>`: an entry of guard/std-paths.txt that permits
-# what the packages use.
-# `unlisted <interface> <packages>`: an interface that no entry permits. In a
-# dependency, a method of `f64` is found by its name alone.
+# `listed <entry> <packages>`: an entry of guard/std-paths.txt, the allow list
+# for the code of the library, that covers what the packages use. The entry
+# can be wider than the use.
+# `unlisted <interface> <packages>`: an interface that only dependencies use
+# and that the allow list does not hold, which is no error.
+#
+# `f64::<name>` stands for the method of `f32` as well. In a dependency it is
+# found by its name, so a method of another type with that name counts too.
 ";
 
-/// The macros that `std` has and `core` and `alloc` lack.
+/// The macros that only `std` has and that no code outside the program may
+/// use: those that print, and `thread_local!`.
 const MACROS: [&str; 6] = [
     "dbg",
     "eprint",
@@ -89,9 +111,10 @@ const MACROS: [&str; 6] = [
 /// The modules of `std` that no code outside the program may use.
 const DENIED: [&str; 7] = ["env", "fs", "io", "net", "os", "process", "thread"];
 
-/// The methods of `f64` and `f32` that only `std` has, beside the
-/// transcendental functions of [`scan::LIBM`].
-const METHODS: [&str; 11] = [
+/// The stable methods of `f64` and `f32` that only `std` has in the pinned
+/// toolchain, beside the transcendental functions of [`scan::LIBM`].
+const METHODS: [&str; 12] = [
+    "abs_sub",
     "ceil",
     "div_euclid",
     "floor",
@@ -156,19 +179,6 @@ pub fn command(root: &Path, args: &[&str]) -> ExitCode {
 /// Returns what was found in one line.
 fn run(root: &Path, write: bool) -> Result<String, String> {
     let export = export(&packages(&metadata(root)?)?)?;
-    let denied: Vec<String> = (export.interfaces.iter())
-        .filter(|(interface, _)| denied(interface))
-        .map(|(interface, users)| {
-            let users: Vec<&str> = users.iter().map(String::as_str).collect();
-            format!(
-                "`{interface}` may not be used, but is in {}",
-                users.join(", ")
-            )
-        })
-        .collect();
-    if !denied.is_empty() {
-        return Err(denied.join("\n"));
-    }
     let allowed = read(&root.join(guard::STD_PATHS))?;
     let text = render(&export, &entries(&allowed));
     let path = root.join(LIST);
@@ -193,12 +203,47 @@ fn run(root: &Path, write: bool) -> Result<String, String> {
     ))
 }
 
-/// Whether no code outside the program may use `interface`.
+/// Fails when `export` holds an interface that no code outside the program
+/// may use.
+fn refuse(export: &Export) -> Result<(), String> {
+    let denied: Vec<String> = (export.interfaces.iter())
+        .filter(|(interface, _)| denied(interface))
+        .map(|(interface, users)| {
+            let users: Vec<&str> = users.iter().map(String::as_str).collect();
+            format!(
+                "`{interface}` may not be used, but is in {}",
+                users.join(", ")
+            )
+        })
+        .collect();
+    if denied.is_empty() {
+        Ok(())
+    } else {
+        Err(denied.join("\n"))
+    }
+}
+
+/// Whether no code outside the program may use `interface`. `std` alone is a
+/// glob, another name or a re-export of the whole library.
 fn denied(interface: &str) -> bool {
-    let parts: Vec<&str> = interface.trim_end_matches('!').split("::").collect();
-    let named =
-        |part: &&str| MACROS.contains(part) || scan::NAMES.iter().any(|(name, _)| name == part);
-    parts.iter().any(named) || matches!(parts[..], ["std", module, ..] if DENIED.contains(&module))
+    let path = interface.trim_end_matches('!');
+    let parts: Vec<&str> = path.split("::").collect();
+    let guarded = guard::DENIED_STD.map(str::to_string);
+    path == "std"
+        || parts
+            .iter()
+            .any(|part| MACROS.contains(part) || named(part))
+        || guard::std_allows(&guarded, path)
+        || matches!(parts[..], ["std", module, ..] if DENIED.contains(&module))
+}
+
+/// Whether the identifier `name` may not stand in the code of a dependency:
+/// those that the guard step denies to the package, and the last names of the
+/// paths in [`guard::DENIED_STD`] that are not among them, but for `thread`.
+/// `include` reads another file and is judged by [`Names`].
+fn named(name: &str) -> bool {
+    name != "include" && scan::NAMES.iter().any(|(denied, _)| *denied == name)
+        || ["hash_map", "hash_set", "UNIX_EPOCH"].contains(&name)
 }
 
 /// What Cargo resolves for the package at `root`.
@@ -243,10 +288,16 @@ fn packages(metadata: &Json) -> Result<BTreeMap<String, Package>, String> {
             .parent()
             .map(Path::to_path_buf)
             .ok_or(format!("{name}: no manifest path"))?;
-        // The library target; a procedural macro runs in the compiler only.
-        let root = list(&package["targets"])
-            .iter()
-            .find(|target| list(&target["kind"]).iter().any(|kind| kind == "lib"))
+        let target = |kinds: &[&str]| {
+            (list(&package["targets"]).into_iter()).find(|target| {
+                (list(&target["kind"]).iter()).any(|one| kinds.iter().any(|kind| one == kind))
+            })
+        };
+        // A procedural macro and what it needs run in the compiler only.
+        if target(&["proc-macro"]).is_some() {
+            continue;
+        }
+        let root = target(&["lib", "rlib"])
             .and_then(|target| {
                 let path = PathBuf::from(text(&target["src_path"]));
                 Some(path.strip_prefix(&dir).ok()?.to_str()?.to_string())
@@ -276,7 +327,7 @@ fn packages(metadata: &Json) -> Result<BTreeMap<String, Package>, String> {
     Ok(found)
 }
 
-/// The interfaces that `packages` use.
+/// The interfaces that `packages` use. Fails when one of them may not be used.
 fn export(packages: &BTreeMap<String, Package>) -> Result<Export, String> {
     let mut with_std = BTreeSet::new();
     for (id, package) in packages {
@@ -308,6 +359,7 @@ fn export(packages: &BTreeMap<String, Package>) -> Result<Export, String> {
             users.insert(package.name.clone());
         }
     }
+    refuse(&export)?;
     Ok(export)
 }
 
@@ -372,10 +424,15 @@ fn used(package: &Package) -> Result<BTreeSet<String>, String> {
             open.push(file.ok_or(format!("{shown}: no file holds the module {module}"))?);
         }
         let mut names = Names {
-            methods: !package.library,
-            found: BTreeSet::new(),
+            dependency: !package.library,
+            ..Names::default()
         };
         names.visit_file(&syn::parse_file(&text).map_err(|error| format!("{shown}: {error}"))?);
+        if let Some(what) = names.unread {
+            return Err(format!(
+                "{shown}: {what} may bring in a file that is not read"
+            ));
+        }
         found.borrow_mut().append(&mut names.found);
     }
     Ok(found.into_inner())
@@ -478,47 +535,79 @@ fn is(token: &TokenTree, name: &str) -> bool {
     matches!(token, TokenTree::Ident(word) if plain(word) == name)
 }
 
-/// Collects the macros of [`MACROS`] and, when `methods` is set, the
-/// floating-point methods by name, from non-test code.
+/// Collects from non-test code the macros that only `std` has and, in a
+/// dependency, the floating-point methods and the denied names.
+#[derive(Default)]
 struct Names {
-    methods: bool,
+    dependency: bool,
     found: BTreeSet<String>,
+    /// What in a dependency may bring in a file that is not read.
+    unread: Option<&'static str>,
 }
 
 impl Names {
     fn mac(&mut self, name: &str) {
-        if MACROS.contains(&name) {
+        let detects = name.starts_with("is_") && name.ends_with("_feature_detected");
+        if MACROS.contains(&name) || detects {
             self.found.insert(format!("std::{name}!"));
+        }
+        if name == "include" {
+            self.unread("`include!`");
         }
     }
 
     fn method(&mut self, name: &str) {
-        if self.methods && (METHODS.contains(&name) || scan::LIBM.contains(&name)) {
+        if self.dependency && (METHODS.contains(&name) || scan::LIBM.contains(&name)) {
             self.found.insert(format!("f64::{name}"));
         }
     }
 
-    /// Reads the tokens of a macro: `name!`, `.name` and `::name`.
+    fn name(&mut self, name: &str) {
+        if self.dependency && named(name) {
+            self.found.insert(name.to_string());
+        }
+    }
+
+    fn unread(&mut self, what: &'static str) {
+        if self.dependency {
+            self.unread.get_or_insert(what);
+        }
+    }
+
+    /// Reads the tokens of a macro or an attribute: `name!`, `.name`,
+    /// `::name`, `$crate::std`, `#[path = ...]` and `mod name;`.
     fn tokens(&mut self, tokens: TokenStream) {
         let tokens: Vec<TokenTree> = tokens.into_iter().collect();
         let punct = |at: Option<usize>, c: char| {
             at.and_then(|at| tokens.get(at))
                 .is_some_and(|token| matches!(token, TokenTree::Punct(p) if p.as_char() == c))
         };
-        let mut names = Vec::new();
+        let word = |at: Option<usize>, name: &str| {
+            at.and_then(|at| tokens.get(at))
+                .is_some_and(|token| is(token, name))
+        };
         for (at, token) in tokens.iter().enumerate() {
-            match token {
-                TokenTree::Group(group) => self.tokens(group.stream()),
-                TokenTree::Ident(word) => names.push((at, plain(word))),
-                _ => {}
-            }
-        }
-        for (at, name) in names {
+            let name = match token {
+                TokenTree::Group(group) => {
+                    self.tokens(group.stream());
+                    continue;
+                }
+                TokenTree::Ident(name) => plain(name),
+                _ => continue,
+            };
             let before = at.checked_sub(1);
+            self.name(&name);
             if punct(Some(at + 1), '!') {
                 self.mac(&name);
             } else if punct(before, '.') || punct(before, ':') {
                 self.method(&name);
+            }
+            if name == "std" && word(at.checked_sub(3), "crate") && punct(before, ':') {
+                self.found.insert(name);
+            } else if name == "path" && punct(Some(at + 1), '=') && before.is_none() {
+                self.unread("a `#[path]` attribute");
+            } else if word(before, "mod") && punct(Some(at + 1), ';') {
+                self.unread("a module declared in a macro");
             }
         }
     }
@@ -526,9 +615,52 @@ impl Names {
 
 impl<'ast> Visit<'ast> for Names {
     fn visit_item(&mut self, item: &'ast Item) {
-        if !is_test_code(item_attrs(item)) {
-            visit::visit_item(self, item);
+        if is_test_code(item_attrs(item)) {
+            return;
         }
+        match item {
+            // Every module of the package then reaches `std` by this path.
+            Item::ExternCrate(krate)
+                if plain(&krate.ident) == "std"
+                    && !matches!(krate.vis, syn::Visibility::Inherited) =>
+            {
+                self.found.insert("std".to_string());
+            }
+            Item::Verbatim(tokens) => self.tokens(tokens.clone()),
+            _ => {}
+        }
+        visit::visit_item(self, item);
+    }
+
+    fn visit_ident(&mut self, ident: &'ast proc_macro2::Ident) {
+        self.name(&plain(ident));
+    }
+
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        if attr.path().is_ident("path") {
+            self.unread("a `#[path]` attribute");
+        }
+        if attr.path().is_ident("cfg_attr")
+            && let Ok(members) =
+                attr.parse_args_with(Punctuated::<Meta, syn::Token![,]>::parse_terminated)
+            && members
+                .iter()
+                .skip(1)
+                .any(|member| member.path().is_ident("path"))
+        {
+            self.unread("a `#[path]` attribute");
+        }
+        visit::visit_attribute(self, attr);
+    }
+
+    /// `<f64>::log2` has the type outside its path.
+    fn visit_expr_path(&mut self, expr: &'ast syn::ExprPath) {
+        if expr.qself.is_some()
+            && let Some(last) = expr.path.segments.last()
+        {
+            self.method(&plain(&last.ident));
+        }
+        visit::visit_expr_path(self, expr);
     }
 
     fn visit_impl_item(&mut self, item: &'ast ImplItem) {
@@ -694,6 +826,10 @@ mod tests {
             "std::collections::hash_map::RandomState",
             "std::time::SystemTime",
             "std::panic::catch_unwind",
+            "std::collections::hash_map::DefaultHasher",
+            "std::time::UNIX_EPOCH",
+            "std",
+            "HashMap",
         ] {
             assert!(denied(interface), "{interface}");
         }
@@ -702,10 +838,109 @@ mod tests {
             "std::collections::BTreeMap",
             "std::time::Instant",
             "std::error::Error",
+            "std::panic",
+            "std::is_x86_feature_detected!",
             "f64::sqrt",
         ] {
             assert!(!denied(interface), "{interface}");
         }
+    }
+
+    /// The export of a package that uses what no code outside the program
+    /// may use fails, whichever way the package names it.
+    #[test]
+    fn a_denied_interface_fails_the_export() {
+        let at = Scratch::new("interfaces-denied");
+        for (case, text, named) in [
+            ("print", "fn f() { println!(); }", "std::println!"),
+            ("output", "use std::io::stdout;", "std::io::stdout"),
+            (
+                "glob",
+                "use std::collections::*;\ntype M = HashMap<u8, u8>;",
+                "HashMap",
+            ),
+            (
+                "module",
+                "use std::panic;\nfn f() { let _ = panic::catch_unwind(|| 1); }",
+                "catch_unwind",
+            ),
+            (
+                "time",
+                "use std::{collections, time};\nfn f() { time::SystemTime::now(); }",
+                "SystemTime",
+            ),
+            (
+                "epoch",
+                "use std::time;\nfn f() { time::UNIX_EPOCH; }",
+                "UNIX_EPOCH",
+            ),
+            (
+                "entry",
+                "use std::collections::hash_map::Entry;",
+                "hash_map",
+            ),
+            (
+                "renamed",
+                "use std as s;\nfn f() { s::thread::yield_now(); }",
+                "`std`",
+            ),
+            ("all", "use std::*;", "`std`"),
+            ("extern", "extern crate std as s;", "`std`"),
+            ("public", "pub extern crate std;", "`std`"),
+            (
+                "in-macro",
+                "macro_rules! m { () => { $crate::std::thread::yield_now() } }",
+                "`std`",
+            ),
+        ] {
+            let one = package(&at, case, &[("src/lib.rs", text)], &[]);
+            let by_id = BTreeMap::from([(case.to_string(), one)]);
+            let problem = export(&by_id).expect_err(case);
+            assert!(problem.contains(named), "{case}: {problem}");
+            assert!(
+                problem.contains(&format!("is in {case}")),
+                "{case}: {problem}"
+            );
+        }
+    }
+
+    /// A file that the command may not find is an error and no gap.
+    #[test]
+    fn a_dependency_whose_files_may_not_all_be_read_fails() {
+        let at = Scratch::new("interfaces-unread");
+        for (case, text, what) in [
+            ("include", "include!(\"a.rs\");", "`include!`"),
+            ("path", "#[path = \"a.rs\"]\nmod b;", "`#[path]`"),
+            (
+                "cfg-path",
+                "#[cfg_attr(unix, path = \"a.rs\")]\nmod a;",
+                "`#[path]`",
+            ),
+            (
+                "macro-path",
+                "m! { #[path = \"a.rs\"] mod b {} }",
+                "`#[path]`",
+            ),
+            (
+                "macro",
+                "m! { if #[cfg(unix)] { mod a; } }",
+                "declared in a macro",
+            ),
+        ] {
+            let files = [("src/lib.rs", text), ("src/a.rs", "use std::fs;\n")];
+            let mut one = package(&at, case, &files, &[]);
+            let problem = used(&one).expect_err(case);
+            assert!(problem.contains(what), "{case}: {problem}");
+            // The guard step judges these in the library.
+            one.library = true;
+            assert!(
+                !used(&one).is_err_and(|problem| problem.contains(what)),
+                "{case}"
+            );
+        }
+        let test = "#[cfg(test)]\nmod t { include!(\"a.rs\"); }\n";
+        let test = package(&at, "test", &[("src/lib.rs", test)], &[]);
+        assert_eq!(used(&test), Ok(BTreeSet::new()));
     }
 
     #[test]
@@ -795,32 +1030,36 @@ mod tests {
         let root = "use std::{fmt, io::Write};\nmod a;\n#[cfg(test)]\nmod t;\n\
                     macro_rules! m { ($T:ty) => { println!(); 2f64.exp() + <$T>::tan(1.0) } }\n\
                     #[cfg(test)]\nfn g() { dbg!(1f64.sin()); }\n\
-                    struct S;\nimpl S { #[cfg(test)] fn h() { eprint!(\"\"); } }\n";
+                    struct S;\nimpl S { #[cfg(test)] fn h() { eprint!(\"\"); } }\n\
+                    fn d(x: f64) -> f64 { is_x86_feature_detected!(\"fma\"); <f64>::log2(x) }\n";
         let files = [
             ("src/lib.rs", root),
             (
                 "src/a.rs",
-                "mod b;\npub type M = ::std::collections::HashMap<u8, u8>;\n",
+                "mod b;\nfn f(x: f32) -> f32 { x.abs_sub(1.0) }\n",
             ),
             ("src/a/b.rs", "std::thread_local! { static X: u8 = 0; }\n"),
             ("src/t.rs", "use std::fs;\n"),
             ("src/unused.rs", "use std::net;\n"),
         ];
         let mut one = package(&at, "one", &files, &[]);
-        let expected = [
-            "f64::exp",
-            "f64::tan",
-            "std::collections::HashMap",
+        let methods = ["f64::abs_sub", "f64::exp", "f64::log2", "f64::tan"];
+        let library = [
             "std::fmt",
             "std::io::Write",
+            "std::is_x86_feature_detected!",
             "std::println!",
             "std::thread_local",
             "std::thread_local!",
         ];
-        assert_eq!(used(&one), Ok(set(&expected)));
-        // Clippy judges the methods of the library by their types.
+        let mut expected = set(&library);
+        expected.extend(set(&methods));
+        expected.insert("thread_local".to_string());
+        assert_eq!(used(&one), Ok(expected));
+        // Clippy judges the methods of the library by their types, and the
+        // guard step the names.
         one.library = true;
-        assert_eq!(used(&one), Ok(set(&expected[2..])));
+        assert_eq!(used(&one), Ok(set(&library)));
         // A name that only the tests of a dependency use, as a function that
         // `num-rational` has, does not count.
         let text = "#[cfg(test)]\nfn hash() { let _ = std::collections::hash_map::RandomState::new(); }\n\
@@ -845,9 +1084,16 @@ mod tests {
             |name: &str, deps: Json| json!({"id": name, "deps": deps, "features": ["default"]});
         let normal = json!([{"kind": null, "target": "cfg(unix)"}, {"kind": "dev"}]);
         let metadata = json!({
-            "packages": [one("k", "lib"), one("a", "lib"), one("b", "lib"), one("c", "lib")],
+            "packages": [
+                one("k", "lib"), one("a", "rlib"), one("b", "lib"), one("c", "lib"),
+                one("m", "proc-macro"), one("n", "lib"),
+            ],
             "resolve": {"root": "k", "nodes": [
-                node("k", json!([dep("a", normal), dep("c", json!([{"kind": "dev"}]))])),
+                node("k", json!([
+                    dep("a", normal.clone()), dep("c", json!([{"kind": "dev"}])), dep("m", normal.clone()),
+                ])),
+                node("m", json!([dep("n", normal)])),
+                node("n", json!([])),
                 node("a", json!([dep("b", json!([{"kind": "build"}]))])),
                 node("b", json!([])),
                 node("c", json!([])),

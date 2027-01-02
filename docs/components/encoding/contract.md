@@ -1661,7 +1661,9 @@ outside its tests, and none needs a package that does, so no path of `std`
 can compile in them, and with it none of `std::thread`, `HashMap`, `HashSet`,
 `RandomState`, `SystemTime`, `thread_local!` and `catch_unwind`. The build
 scripts of `cpufeatures` and `libc` use `std` on the host and are not linked
-into the library; `cpufeatures-0.3.2/src/aarch64.rs` uses `extern crate std`
+into the library; that of `cpufeatures` generates a file with one macro, which
+the package includes and the export does not read, and which names nothing of
+`std`; `cpufeatures-0.3.2/src/aarch64.rs` uses `extern crate std`
 and `std::panic::catch_unwind` solely inside
 `#[cfg(all(test, target_vendor = "apple"))] mod tests`.
 
