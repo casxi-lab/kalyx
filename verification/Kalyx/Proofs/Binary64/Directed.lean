@@ -573,8 +573,9 @@ private theorem add_step {M : Real} (hpos : 0 < M)
     (abs_le.1 (nearest_error_le hpos hmem h1 h2)))
 
 /-- Each of the six rounded operations of `TwoSum` moves its result by at most
-half of `M`, so none of them leaves the finite range. -/
-private theorem twoSum_error_finite {M : Real} (hpos : 0 < M)
+half of `M`, so none of them leaves the finite range. The double-double completion
+domains use it with an `M` above `2 ^ 1022`. -/
+public theorem twoSum_error_finite {M : Real} (hpos : 0 < M)
     (hmem : forall k : Int, |k| <= 3 -> binary64.repr ((k : Real) * M))
     {a b : Fp binary64} {x y : Real} (hx : a.toReal = some x) (hy : b.toReal = some y)
     (h : |x| + |y| <= M) : exists t : Real, (binary64.twoSum a b).2.toReal = some t := by
