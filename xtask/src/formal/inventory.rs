@@ -57,6 +57,7 @@ const RATCHET: &[&str] = &[
     "src/binary64.rs#next_up",
     "src/binary64.rs#sign_bit",
     "src/binary64/directed.rs",
+    "src/binary64/double_double.rs",
     "src/binary64/error_free.rs",
     "src/binary64/interval.rs",
     "src/binary64/normalize.rs",

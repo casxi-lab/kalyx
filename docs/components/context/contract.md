@@ -185,7 +185,7 @@ output polls as a charge of its byte count. After an expiry is observed the
 clock is not read again until a deadline is set again. The work charged after
 the deadline passes is bounded as [reading the clock](#reading-the-clock)
 states. NUM-R10 and COL-R11, which cite this requirement, follow the
-rewritten rule when their components arrive.
+rewritten rule.
 
 - **Implemented here.** The private `poll_deadline` step, with a credit of
   `POLL_WINDOW - 1` small charges after a small or zero reading and none

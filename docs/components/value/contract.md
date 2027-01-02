@@ -84,7 +84,7 @@ and are never renumbered or reused.
 
 ## Scope
 
-- **Included in release 0.3 (planned).**
+- **Included in release 0.3.**
   - Extensible value-kind registry with 53 constructible value kinds (37
     existing kinds from releases 0.1 and 0.2 plus 16 new kinds for release 0.3)
     and 4 reserved non-constructible slots (`quantity`, `date`, `distribution`,
@@ -407,9 +407,9 @@ test for each kind of the other rows and
 Each check site of the reference, by the lines of its file under
 `cas-project@f2d2fba26cbf09474e6df8e59650014ae58dec78:src/environment/`, goes
 to the part of kalyx that takes over its code. The sites of `collection.rs`
-and `collection/operation.rs` are in the parts that are implemented; every
-other site is planned with its part, unless its row says that it is
-implemented.
+and `collection/operation.rs` are in the parts that are implemented, and so is
+every other site, as its row says, but those of arrays and of their literals,
+which release 0.5 adds.
 
 | Reference file | Lines | Resource name | `LimitField` | Goes to |
 | --- | --- | --- | --- | --- |

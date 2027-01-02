@@ -21,6 +21,7 @@ use crate::assumptions::Assumptions;
 use crate::context::{CancelFlag, CancelProbe, Clock};
 use crate::session::Session;
 use crate::term::{Term, TermKind};
+use crate::value::VALUE_KINDS;
 use crate::{
     CauseFrame, Context, Error, ErrorClass, ErrorKind, FaultKind, Guarantee, LimitAmount,
     LimitExceeded, LimitField, LimitId, LimitScope, Limits, MathState, Result, Settled, Span,
@@ -2511,7 +2512,8 @@ fn assert_tests_exist(cell: &str) {
 // the encoding. The variants are read from the source of the
 // two enums: a value of each variant is listed below, so a new variant
 // fails until it is listed, and the matches above, which have no wildcard,
-// give every variant its row(s).
+// give every variant its row(s). The kinds are those of the registry, and no
+// cell calls one planned.
 #[test]
 fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() {
     let rows = table_rows(
@@ -2933,8 +2935,16 @@ fn the_table_of_value_kinds_has_a_row_for_every_answer_variant_and_term_shape() 
     expected.extend(SUB_VALUE_KINDS);
     expected.extend(VALUE_MODEL_KINDS);
     assert_eq!(kinds, expected);
+    // The table and the registry name the same kinds.
+    let mut named: Vec<&str> = kinds.iter().map(String::as_str).collect();
+    let mut registered: Vec<&str> = VALUE_KINDS.iter().map(|kind| kind.name()).collect();
+    named.sort_unstable();
+    registered.sort_unstable();
+    assert_eq!(named, registered);
     for row in &rows {
         assert_eq!(row.len(), 11, "{row:?}");
+        // Every kind of the table is implemented.
+        assert!(!row.iter().any(|cell| cell.contains("planned")), "{row:?}");
         let (level, reading) = match row[0] {
             "`term`" => (
                 "the answer `Answer::Term`".to_owned(),

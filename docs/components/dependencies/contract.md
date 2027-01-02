@@ -723,11 +723,6 @@ and `checks/allocation/src/main.rs`:
   `checks/allocation/src/main.rs` (`session_dependencies`, 0 B leakage across
   100 iterations).
 
-Remaining planned test obligations:
-
-1. **Cache keys of other compiled inputs.** Vectors of a compiled input of the kinds
-   `user-function` and `program`, which `compute_cache_key` takes already.
-
 ## Extractability
 
 Dependency extraction (`src/dependencies.rs` and `src/command/dependencies.rs`,

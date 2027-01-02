@@ -37,7 +37,7 @@ use kalyx::context::{CancelFlag, CancelProbe, Clock, Storage};
 use kalyx::number::{Integer, Rational};
 use kalyx::polynomial::{Polynomial, PolynomialRing};
 use kalyx::syntax::parse;
-use kalyx::term::Term;
+use kalyx::term::{Relation, Term};
 use kalyx::{
     Context, Error, ErrorKind, FaultKind, LimitAmount, LimitField, LimitId, LimitScope, Limits,
     Span,
@@ -954,6 +954,20 @@ fn constants_are_not_polynomials() {
     }
     let shifted = Term::sum(&[x, pi], c).unwrap();
     let error = ring.differentiate(&shifted, c).unwrap_err();
+    assert_fault(&error, FaultKind::NotPolynomial);
+}
+
+// A condition has a shape in a term, and no value.
+#[test]
+fn conditions_are_not_polynomials() {
+    let c = &mut default_context();
+    let ring = polynomial_ring("x", c);
+    let x = Term::symbol("x", c).unwrap();
+    let zero = Term::number(Rational::from(0_i64), c).unwrap();
+    let positive = Term::comparison(Relation::Gt, &x, &zero, c).unwrap();
+    let error = ring.expand(&positive, c).unwrap_err();
+    assert_fault(&error, FaultKind::NotPolynomial);
+    let error = ring.differentiate(&positive, c).unwrap_err();
     assert_fault(&error, FaultKind::NotPolynomial);
 }
 
