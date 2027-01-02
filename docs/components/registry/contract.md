@@ -13,11 +13,17 @@ only in the registry. The errors belong to the
 [errors and result states](../errors/contract.md).
 
 **Status.** Implemented in `src/registry.rs`, at tier A1 (tested with a
-written contract); an upgrade to tier A3 is planned for release 0.3. The 17
-[registered statements](#requirements-and-statements) about the tables of its
-specification are proved. That the code agrees with these tables is stated by 13
-[refinement statements](#refinement-of-the-lookup-and-the-items), which are
-planned, and is claimed only once they are proved. The
+written contract). Only six of its functions are at tier A3 (implementation
+proved), under two formal targets of `verification/targets.json`: `named`,
+`lookup`, `resolve` and `record` under `function-registry-lookup`, and `items`
+and `identity` under `function-registry-items`. The 13
+[refinement statements](#refinement-of-the-lookup-and-the-items) of these
+targets, which compare the code with the specification, are proved. For a name
+that the registry does not hold, what is proved of `resolve` is an equation with
+the call of the private function `text`, which builds the message; that `text`
+returns, and `resolve` with it, is trusted after review, not proved. The 17
+[registered statements](#requirements-and-statements) about the tables of the
+specification are proved as well. The
 registry is a crate-internal module: it has no public interface, and the
 public names of the crate root do not change. It is ported from the
 registry of the earlier implementation, as [PORTING](../../../PORTING.md)
@@ -845,9 +851,10 @@ only with its proof.
 - **State.** Both statements speak of the table of the specification only, and
   they are proved: every fact of the set of the specification holds. That the
   table of the code is the same, and that its set has 247 facts which all hold,
-  is what the planned statements `CodeTableIsRegistry` and `CodeFactsHold`
-  [say](#refinement-of-the-lookup-and-the-items). It is not claimed before they
-  are proved.
+  is what the statements `CodeTableIsRegistry` and `CodeFactsHold`
+  [say](#refinement-of-the-lookup-and-the-items), which are proved as well. The
+  11 labels of the regular-point method are not verified for the code either; it
+  is proved only that the code has those of the specification.
 
 ### Requirements and statements
 
@@ -904,16 +911,22 @@ for `asin` at 0.
 
 ### Refinement of the lookup and the items
 
-Two proof targets are registered for the code of the registry, and both are
-planned: `function-registry-lookup` for `named`, `lookup`, `resolve` and
+Two formal targets of `verification/targets.json` cover the code of the
+registry: `function-registry-lookup` for `named`, `lookup`, `resolve` and
 `record`, and `function-registry-items` for `items` and `identity`. Their 13
 statements compare these functions, as Charon and Aeneas translate them from
 `src/registry.rs`, with the specification. They are in
 [`verification/Kalyx/Statements/RegistryLookup/`](../../../verification/Kalyx/Statements/RegistryLookup)
 and
 [`verification/Kalyx/Statements/RegistryItems/`](../../../verification/Kalyx/Statements/RegistryItems).
-The theorem of each is still `sorry`, so none of them is proved, and no function
-of the registry is at tier A3.
+All 13 are proved, none of them under a hypothesis, by the theorems of
+[`verification/Kalyx/Proofs/RegistryLookup/`](../../../verification/Kalyx/Proofs/RegistryLookup)
+and
+[`verification/Kalyx/Proofs/RegistryItems/`](../../../verification/Kalyx/Proofs/RegistryItems),
+and the six functions are at tier A3. `function-registry-lookup` reaches two
+more functions of kalyx, which it lists as `unclosed`: `text`, at which it is
+cut, and `Error::new` of `src/error.rs`, which it translates. Neither has a
+statement of its own, and neither counts as proved.
 
 | Statement | Requirement or rule | Content |
 | --- | --- | --- |
@@ -982,8 +995,10 @@ of the registry is at tier A3.
   for the lookup and 20 for the items, and names for each the one theorem that
   must fail on it: for the lookup those of `RecordRefines` (7), `NamedRefines`
   (3), `LookupRefines` (1) and `ResolveRefines` (1), and for the items those of
-  `ItemsRefine` (19) and `IdentityRefines` (1). The gate runs them once the
-  targets are formal; none has been run as a mutant of its target yet.
+  `ItemsRefine` (19) and `IdentityRefines` (1). The gate runs each of them
+  with its target. `cargo xtask formal mutants` makes edits of its own
+  ([source mutants](../../formal-verification.md#source-mutants)); it has not run
+  on these two targets.
 
 ## Deviations of the earlier implementation
 
@@ -1132,15 +1147,15 @@ with a test that rejects it:
    context, and looks up one registered and one unregistered name through
    them.
 8. **Independent evidence.** No test computes a function in binary64
-   arithmetic or with the platform's mathematics library, and no test
-   asserts the message of an error.
+   arithmetic or with the platform's mathematics library, and no test in
+   `src/registry/tests.rs` asserts the message of an error.
 
 ## Extractability
 
-The registry is planned for tier A3 in release 0.3, so it is written in the
-provable subset of Rust from its first change, as the
-[architecture](../../architecture.md#verification-tiers) requires. Two proof
-targets are registered for it as planned, and the
+The registry was planned for an upgrade to tier A3 in release 0.3, so it is
+written in the provable subset of Rust from its first change, as the
+[architecture](../../architecture.md#verification-tiers) requires. Two formal
+targets cover it, and the
 [refinement statements](#refinement-of-the-lookup-and-the-items) are about the
 translation of their six functions: `named`, `lookup`, `resolve` and `record` in
 `function-registry-lookup`, and `items` and `identity` in
@@ -1181,8 +1196,12 @@ loop shapes.
   targets may not both reach one external item
   ([rule R6](../../conventions/provable-subset.md#enumeration-names-across-targets-r6)).
   The kind and the span of the error stay in the translated code. That `text`
-  makes only this call is established by review, not by a proof, and no test
-  reads the message. The string literal of the message brings a proof by
+  makes only this call is established by review, not by a proof. No test of the
+  Rust code reads the message of `resolve`. The specification test
+  [`VectorTests.lean`](../../../verification/Kalyx/SpecTests/RegistryLookup/VectorTests.lean)
+  writes its text out and compares the translated `resolve` with it, so with
+  another text in the code that test does not compile; no statement gives the
+  text. The string literal of the message brings a proof by
   `decide +kernel`, which adds no `_native` axiom. The names of the records
   are zero-padded byte-string literals in a static table, the shape of the
   qualification case `registry-records`.
@@ -1199,13 +1218,15 @@ src/registry
 
 ## Open obligations
 
-The function registry core is planned for tier A3 (implementation proved)
-and is carried open to release 0.3 while the proof tools needed for target
-refinement are not yet in place.
-
-| Obligation | Kind | Verified state | Carrier | Stage |
-| --- | --- | --- | --- | --- |
-| `src/registry.rs` | `code` | Neither | The proof tools taken from krepi do not yet have target rounds with refinement checking, per-target budgets, a sharded proof gate, trusted-base classification, or a required proof gate. | `0.3` |
+None. The functions `named`, `lookup`, `resolve`, `record`, `items` and
+`identity` of `src/registry.rs` are proved at tier A3 under the formal targets
+`function-registry-lookup` and `function-registry-items` of
+`verification/targets.json`. That `text`, the one other function of the file,
+returns normally, and that it is one call of `String::from`, is trusted after
+review, not proved. That `resolve` returns for a name that the registry does not
+hold therefore rests on this trust, as
+[Refinement of the lookup and the items](#refinement-of-the-lookup-and-the-items)
+states.
 
 ## Current deviations
 

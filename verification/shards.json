@@ -176,6 +176,38 @@
       "cgroup_memory_peak": 3242483712,
       "run_id": "53260295406",
       "commit": "ac5c8ccd3b27e37d99463cfbe0b0f099dd84380c"
+    },
+    {
+      "part": "target/function-registry-lookup/1",
+      "disk_peak": 479358976,
+      "seconds": 273.215,
+      "cgroup_memory_peak": 5301387264,
+      "run_id": "53281202333",
+      "commit": "3beef89d102ff8528f72ac9754e77f1c36237e15"
+    },
+    {
+      "part": "target/function-registry-items/1",
+      "disk_peak": 548798464,
+      "seconds": 473.0,
+      "cgroup_memory_peak": 5999697920,
+      "run_id": "53281202333",
+      "commit": "3beef89d102ff8528f72ac9754e77f1c36237e15"
+    },
+    {
+      "part": "lane/registry-code",
+      "disk_peak": 542105600,
+      "seconds": 485.865,
+      "cgroup_memory_peak": 3448287232,
+      "run_id": "53281202333",
+      "commit": "3beef89d102ff8528f72ac9754e77f1c36237e15"
+    },
+    {
+      "part": "lane/registry",
+      "disk_peak": 472268800,
+      "seconds": 620.644,
+      "cgroup_memory_peak": 2849107968,
+      "run_id": "51686916216",
+      "commit": "230727f434d5064a5d549acf45cb964f4df9e765"
     }
   ]
 }
