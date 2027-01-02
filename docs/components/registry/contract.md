@@ -1088,11 +1088,15 @@ loop shapes.
   record fills, is selected by `cfg_attr` and changes no shape (7). There
   is no `Cell` or `RefCell` (8). The library forbids `unsafe` code (9).
 - **External declarations.** An extraction needs the length and the indexing
-  of byte slices and arrays, and `Error::new`, which copies its message into a
-  `String`; the string literal of the message brings a proof by
-  `decide +kernel`, which adds no `_native` axiom. The names of the records
-  are zero-padded byte-string literals in a static table, the shape of the
-  qualification case `registry-records`.
+  of byte slices and arrays, and, for the error of the entry, `Error::new` and
+  the private function `text`, which builds the message and is one call of
+  `String::from`. The target planned for the lookup is to be cut at `text`:
+  the formal target `result-states` already declares `String::from`, and two
+  targets may not both reach one external item. The kind and the span of the
+  error stay in the translated code. The string literal of the message brings
+  a proof by `decide +kernel`, which adds no `_native` axiom. The names of the
+  records are zero-padded byte-string literals in a static table, the shape of
+  the qualification case `registry-records`.
 
 The module list of the component, the files that the `subset` step of
 `cargo xtask check` checks against the provable subset and that
