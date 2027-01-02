@@ -360,7 +360,9 @@ their limits.
   wall-clock time, thread-local state or unwinding recovery, and no
   transcendental functions of the platform math library.
 - Library code uses only the standard library interfaces listed in
-  [guard/std-paths.txt](guard/std-paths.txt). Its only direct third-party
+  [guard/std-paths.txt](guard/std-paths.txt); which of them the library
+  without its program uses, and what its dependencies use, is exported to
+  [api/std-interfaces.txt](api/std-interfaces.txt). Its only direct third-party
   dependencies are num-bigint, num-rational and num-traits (for
   arbitrary-precision integers and rationals) and `sha2` (exact-pinned to
   `0.11.1` with default features disabled, for planned SHA-256 content

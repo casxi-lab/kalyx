@@ -310,7 +310,7 @@ pub fn outside_sources(text: &str) -> Result<Vec<Finding>, Finding> {
 
 /// Whether the token at `at` is the bracketed part of an attribute, `#[...]`
 /// or `#![...]`.
-fn is_attribute(tokens: &[TokenTree], at: usize) -> bool {
+pub fn is_attribute(tokens: &[TokenTree], at: usize) -> bool {
     let punct = |at: Option<usize>, c: char| {
         at.is_some_and(
             |at| matches!(tokens.get(at), Some(TokenTree::Punct(punct)) if punct.as_char() == c),
@@ -365,7 +365,7 @@ fn line(span: Span) -> usize {
 }
 
 /// An identifier as written, without the `r#` of a raw identifier.
-fn plain(ident: &proc_macro2::Ident) -> String {
+pub fn plain(ident: &proc_macro2::Ident) -> String {
     let text = ident.to_string();
     match text.strip_prefix("r#") {
         Some(rest) => rest.to_string(),
@@ -375,7 +375,7 @@ fn plain(ident: &proc_macro2::Ident) -> String {
 
 /// Whether `attrs` mark test code: `#[test]`, or a `#[cfg(...)]` whose
 /// predicate implies `test`.
-fn is_test_code(attrs: &[Attribute]) -> bool {
+pub fn is_test_code(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|attr| {
         let path = attr.path();
         if path.is_ident("test") {
@@ -411,7 +411,7 @@ fn implies_test(meta: &Meta) -> bool {
     }
 }
 
-fn item_attrs(item: &Item) -> &[Attribute] {
+pub fn item_attrs(item: &Item) -> &[Attribute] {
     match item {
         Item::Const(item) => &item.attrs,
         Item::Enum(item) => &item.attrs,
@@ -432,7 +432,7 @@ fn item_attrs(item: &Item) -> &[Attribute] {
     }
 }
 
-fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
+pub fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
     match item {
         ImplItem::Const(item) => &item.attrs,
         ImplItem::Fn(item) => &item.attrs,
@@ -442,7 +442,7 @@ fn impl_item_attrs(item: &ImplItem) -> &[Attribute] {
     }
 }
 
-fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
+pub fn trait_item_attrs(item: &TraitItem) -> &[Attribute] {
     match item {
         TraitItem::Const(item) => &item.attrs,
         TraitItem::Fn(item) => &item.attrs,
@@ -485,7 +485,7 @@ fn segments(path: &Path) -> (Vec<String>, usize) {
 
 /// The paths that a `use` tree names, each with the line of its last
 /// segment. A glob names the path of its parent module.
-fn use_paths(prefix: &mut Vec<String>, tree: &UseTree, out: &mut Vec<(Vec<String>, usize)>) {
+pub fn use_paths(prefix: &mut Vec<String>, tree: &UseTree, out: &mut Vec<(Vec<String>, usize)>) {
     match tree {
         UseTree::Path(path) => {
             prefix.push(plain(&path.ident));

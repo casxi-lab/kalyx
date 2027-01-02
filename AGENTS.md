@@ -34,7 +34,11 @@
   `#[allow]` states its reason. Non-test code uses only the `std` paths and
   `std`-only `f64` primitive methods listed in
   [guard/std-paths.txt](guard/std-paths.txt), and `src/main.rs` alone also
-  those of [guard/bin-std-paths.txt](guard/bin-std-paths.txt). The library's
+  those of [guard/bin-std-paths.txt](guard/bin-std-paths.txt). The library
+  without `src/main.rs` uses nothing below `std::env`, `std::io` and
+  `std::process`, which `cargo xtask interfaces` checks when it
+  [exports](CONTRIBUTING.md#standard-library-interfaces) the interfaces that
+  the library and its dependencies use. The library's
   only direct third-party dependencies are num-bigint, num-rational and
   num-traits (wrapped by the `number` module) and `sha2` (exact-pinned to
   `=0.11.1` with `default-features = false` and compiled with the software

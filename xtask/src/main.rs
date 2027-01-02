@@ -6,6 +6,7 @@ mod commits;
 mod docs;
 mod formal;
 mod guard;
+mod interfaces;
 mod receipt;
 mod repo;
 mod scan;
@@ -37,6 +38,11 @@ pub const COMMANDS: &[Command] = &[
         subcommands: formal::COMMANDS,
     },
     Command {
+        name: "interfaces",
+        about: "Export the interfaces of the standard library that the library and its non-test dependencies use, and compare them with api/std-interfaces.txt; --write writes the file",
+        subcommands: &[],
+    },
+    Command {
         name: "help",
         about: "List the commands",
         subcommands: &[],
@@ -46,10 +52,10 @@ pub const COMMANDS: &[Command] = &[
 fn print_help() {
     println!("Usage: cargo xtask <command>\n\nCommands:");
     for command in COMMANDS {
-        println!("  {:<8} {}", command.name, command.about);
+        println!("  {:<10} {}", command.name, command.about);
         for subcommand in command.subcommands {
             println!(
-                "  {:<8} {:<16} {}",
+                "  {:<10} {:<16} {}",
                 command.name, subcommand.name, subcommand.about
             );
         }
@@ -65,6 +71,7 @@ fn main() -> ExitCode {
     }
     match words.as_slice() {
         ["formal", rest @ ..] => formal::run(&repo::root(), rest),
+        ["interfaces", rest @ ..] => interfaces::command(&repo::root(), rest),
         [] | ["help"] => {
             print_help();
             ExitCode::SUCCESS
