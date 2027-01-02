@@ -2236,7 +2236,7 @@
       "budget": 1800,
       "module": "RegistryLookup",
       "feature": null,
-      "description": "The identity fields and the lookup of the function registry (src/registry.rs: named, lookup, resolve and record). Planned: the list of functions and the source mutants are fixed here. The three statements of the obligations are about the tables and the meaning of Kalyx.Spec.Registry alone; no statement refines the Rust code yet, so none says that a function of this target returns what the specification gives, and no mutant can be rejected by the theorem that its fails names. Refinement statements are to be added and to take over the fails lists. No mutant has been compiled or run. The one unconstrained item, String::from, builds the owned message of the error of resolve, which calls it through Error::new of src/error.rs, a function that this target lists in unclosed. The formal target result-states reaches String::from too, and two targets may not both reach one external item: before this target becomes formal, that part of resolve is to move into a private function of src/registry.rs, which the extraction then cuts.",
+      "description": "The identity fields and the lookup of the function registry (src/registry.rs: named, lookup, resolve and record). Planned: the list of functions and the source mutants are fixed here. The three statements of the obligations are about the tables and the meaning of Kalyx.Spec.Registry alone; no statement refines the Rust code yet, so none says that a function of this target returns what the specification gives, and no mutant can be rejected by the theorem that its fails names. Refinement statements are to be added and to take over the fails lists. No mutant has been compiled or run. The one unconstrained item, String::from, builds the owned message of the error of resolve. The private function text of src/registry.rs is that one call, and resolve passes its result to Error::new of src/error.rs; this target lists both functions in unclosed. The formal target result-states reaches String::from too, and two targets may not both reach one external item: before this target becomes formal, its extraction is to be cut at text.",
       "start_from": [
         "crate::registry::named",
         "crate::registry::lookup",
@@ -2255,7 +2255,8 @@
         "src/registry.rs#record"
       ],
       "unclosed": [
-        "src/error.rs#Error::new"
+        "src/error.rs#Error::new",
+        "src/registry.rs#text"
       ],
       "derived": [],
       "trusted_axioms": [],
